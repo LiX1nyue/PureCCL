@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "CCLRunner.h"
 #include "load_input.h"
 
 int main(int argc, char* argv[])
@@ -22,7 +23,9 @@ int main(int argc, char* argv[])
     TopoContext topoContext;
     std::vector<OpTask> taskList;
     loadinput(input_path, topoContext, taskList);
-    
-    (void)output_path;
+
+    // 输出路径只由 main 指定，后续加载算法后通过 runner.RunAlgorithm(...) 执行。
+    CCLRunner runner(output_path);
+    (void)runner;
     return 0;
 }
