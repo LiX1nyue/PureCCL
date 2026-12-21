@@ -145,16 +145,8 @@ int CCLBase::OutputFlowCSV() const
     if (output_path_.empty()) {
         return -1;
     }
-    return WriteFlowCSV(output_path_);
-}
 
-int CCLBase::WriteFlowCSV(const std::string& file_path) const
-{
-    if (file_path.empty()) {
-        return -1;
-    }
-
-    std::ofstream out(file_path, std::ios::out | std::ios::trunc);
+    std::ofstream out(output_path_, std::ios::out | std::ios::trunc);
     if (!out.is_open()) {
         return -1;
     }

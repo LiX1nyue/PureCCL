@@ -50,8 +50,6 @@ private:
         output_path_ = output_path;
     }
 
-    int WriteFlowCSV(const std::string& file_path) const;
-
     mutable std::string output_path_;
     mutable FlowMatrix flow_matrix_;
     // 每个 rank 最近一条涉及的流在 flow_matrix_.flows 中的下标，用于连接依赖。
