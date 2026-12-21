@@ -14,6 +14,7 @@
 #include <boost/property_tree/ptree.hpp>
 
 #include "AlgorithmUtils.h"
+#include "DockerSandbox.h"
 
 using algorithm_utils::AbsolutePath;
 using algorithm_utils::ComputeFileSha256;
@@ -22,7 +23,6 @@ using algorithm_utils::GenerateUid;
 using algorithm_utils::JsonEscape;
 using algorithm_utils::ParseVersionNumber;
 using algorithm_utils::ReadTextFile;
-using algorithm_utils::RunCommand;
 
 namespace {
 
@@ -104,103 +104,6 @@ void CleanupBinaryArtifacts(const std::filesystem::path& binary_path)
     std::filesystem::remove(binary_path.parent_path().parent_path(), ec);
 }
 
-bool CompileSourceToBinary(
-    const std::filesystem::path& source_file,
-    const std::filesystem::path& build_dir,
-    const std::filesystem::path& binary_path,
-    const std::string& class_name,
-    const std::string& compile_common_dir,
-    std::filesystem::path& log_path)
-{
-    const std::filesystem::path build_source_dir = build_dir / "source";
-    const std::filesystem::path obj_dir = build_dir / "obj";
-    log_path = build_dir / "compile.log";
-
-    std::error_code ec;
-    std::filesystem::remove_all(build_dir, ec);
-    ec.clear();
-    std::filesystem::create_directories(build_source_dir, ec);
-    std::filesystem::create_directories(obj_dir, ec);
-    std::filesystem::create_directories(binary_path.parent_path(), ec);
-    std::filesystem::remove(binary_path, ec);
-    ec.clear();
-
-    {
-        std::ofstream log(log_path, std::ios::out | std::ios::trunc);
-    }
-
-    const std::filesystem::path build_source_path =
-        build_source_dir / std::filesystem::path(source_file).filename();
-    std::filesystem::copy_file(source_file,
-                               build_source_path,
-                               std::filesystem::copy_options::overwrite_existing,
-                               ec);
-    if (ec) {
-        std::ofstream log(log_path, std::ios::out | std::ios::app);
-        log << "failed to copy source into build area: " << ec.message() << '\n';
-        return false;
-    }
-
-    const std::filesystem::path common_dir = AbsolutePath(compile_common_dir);
-    const std::filesystem::path abs_build_source = AbsolutePath(build_source_path);
-    const std::filesystem::path abs_obj_dir = AbsolutePath(obj_dir);
-    const std::filesystem::path abs_binary_path = AbsolutePath(binary_path);
-
-    const std::filesystem::path main_cpp = common_dir / "main.cpp";
-    const std::filesystem::path main_obj = abs_obj_dir / "main.o";
-
-    std::vector<std::string> main_cmd = {
-        "g++",
-        "-std=c++17",
-        "-I" + common_dir.string(),
-        "-include",
-        abs_build_source.string(),
-        "-DPURECCL_ALGORITHM_CLASS=" + class_name,
-        "-c",
-        main_cpp.string(),
-        "-o",
-        main_obj.string()
-    };
-    if (!RunCommand(main_cmd, log_path)) {
-        return false;
-    }
-
-    const std::vector<std::string> common_sources = {
-        "CCLBase.cpp", "CCLRunner.cpp", "load_input.cpp"
-    };
-    for (const std::string& source_name : common_sources) {
-        const std::filesystem::path obj_path =
-            abs_obj_dir / (std::filesystem::path(source_name).stem().string() + ".o");
-        std::vector<std::string> cmd = {
-            "g++",
-            "-std=c++17",
-            "-I" + common_dir.string(),
-            "-c",
-            (common_dir / source_name).string(),
-            "-o",
-            obj_path.string()
-        };
-        if (!RunCommand(cmd, log_path)) {
-            return false;
-        }
-    }
-
-    std::vector<std::string> link_cmd = {
-        "g++",
-        main_obj.string(),
-        (abs_obj_dir / "CCLBase.o").string(),
-        (abs_obj_dir / "CCLRunner.o").string(),
-        (abs_obj_dir / "load_input.o").string(),
-        "-o",
-        abs_binary_path.string()
-    };
-    if (!RunCommand(link_cmd, log_path)) {
-        return false;
-    }
-
-    return std::filesystem::exists(binary_path, ec);
-}
-
 } // namespace
 
 AlgorithmVersionManager::AlgorithmVersionManager(std::string workspace_root)
@@ -268,13 +171,13 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
         std::filesystem::path("bin") / "algorithms" / final_algorithm_name / version / "runner";
     const std::filesystem::path binary_path = root / binary_rel;
 
-    std::filesystem::path log_path;
-    if (!CompileSourceToBinary(source_file,
-                               build_dir,
-                               binary_path,
-                               class_name,
-                               compile_common_dir,
-                               log_path)) {
+    const std::filesystem::path log_path = build_dir / "compile.log";
+    if (!docker_sandbox::CompileSourceToBinary(source_file,
+                                               build_dir,
+                                               compile_common_dir,
+                                               class_name,
+                                               log_path,
+                                               binary_path)) {
         compile_error = ReadTextFile(log_path);
         if (compile_error.empty()) {
             compile_error = "compilation failed";
@@ -438,12 +341,24 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
+    // 限制 manifest 中的二进制只能位于 workspace/bin/algorithms 下。
+    const std::filesystem::path abs_bin_root =
+        AbsolutePath(root / "bin" / "algorithms");
+    const std::filesystem::path abs_runner = AbsolutePath(runner_path);
+    const std::filesystem::path rel_runner =
+        std::filesystem::relative(abs_runner, abs_bin_root, ec);
+    if (ec || rel_runner.empty() || rel_runner.is_absolute() ||
+        rel_runner.native().rfind("..", 0) == 0) {
+        error = "algorithm binary path escapes bin/algorithms: " + runner_path.string();
+        return false;
+    }
+
     if (!std::filesystem::exists(input_file, ec)) {
         error = "input file not found: " + input_file;
         return false;
     }
 
-    // 3. 准备输出目录并启动算法二进制。
+    // 3. 准备输出目录并启动算法运行容器。
     const std::filesystem::path abs_output_dir = AbsolutePath(output_dir);
     std::filesystem::create_directories(abs_output_dir, ec);
     if (ec) {
@@ -452,18 +367,10 @@ bool AlgorithmVersionManager::RunAlgorithm(
     }
 
     const std::filesystem::path log_path = abs_output_dir / "run.log";
-    const std::filesystem::path abs_input = AbsolutePath(input_file);
-    const std::filesystem::path abs_runner = AbsolutePath(runner_path);
-
-    std::vector<std::string> args = {
-        abs_runner.string(),
-        "-i",
-        abs_input.string(),
-        "-o",
-        abs_output_dir.string()
-    };
-
-    if (!RunCommand(args, log_path)) {
+    if (!docker_sandbox::RunAlgorithmBinary(runner_path,
+                                            input_file,
+                                            abs_output_dir,
+                                            log_path)) {
         error = ReadTextFile(log_path);
         if (error.empty()) {
             error = "algorithm run failed";
