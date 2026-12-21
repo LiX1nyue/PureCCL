@@ -329,6 +329,108 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     return true;
 }
 
+bool AlgorithmVersionManager::RunAlgorithm(
+    const std::string& input_file,
+    const std::string& output_dir,
+    const std::string& algorithm_name,
+    const std::string& version,
+    std::string& error) const
+{
+    error.clear();
+    const std::filesystem::path root(workspace_root_);
+    const std::filesystem::path algorithm_dir = root / "algorithms" / algorithm_name;
+    std::error_code ec;
+
+    // 1. 确定版本号；未指定版本时选择最新 vN 版本。
+    std::string selected_version = version;
+    if (selected_version.empty()) {
+        int max_version = 0;
+        if (std::filesystem::exists(algorithm_dir, ec)) {
+            for (const auto& entry :
+                 std::filesystem::directory_iterator(algorithm_dir, ec)) {
+                if (!entry.is_directory(ec)) {
+                    continue;
+                }
+                const int version_number =
+                    ParseVersionNumber(entry.path().filename().string());
+                if (version_number > max_version) {
+                    max_version = version_number;
+                }
+            }
+        }
+        if (max_version == 0) {
+            error = "no available algorithm version for " + algorithm_name;
+            return false;
+        }
+        selected_version = "v" + std::to_string(max_version);
+    }
+
+    // 2. 从 manifest 中读取构建状态和二进制路径。
+    const std::filesystem::path version_dir = algorithm_dir / selected_version;
+    const std::filesystem::path manifest_path = version_dir / "manifest.json";
+    if (!std::filesystem::exists(manifest_path, ec)) {
+        error = "manifest not found: " + manifest_path.string();
+        return false;
+    }
+
+    std::string build_status;
+    std::string binary_rel;
+    try {
+        boost::property_tree::ptree manifest;
+        boost::property_tree::read_json(manifest_path.string(), manifest);
+        build_status = manifest.get<std::string>("build.status", "");
+        binary_rel = manifest.get<std::string>("build.binary", "");
+    } catch (const std::exception& ex) {
+        error = std::string("failed to read manifest: ") + ex.what();
+        return false;
+    }
+
+    if (build_status != "built" || binary_rel.empty()) {
+        error = "algorithm is not built: " + algorithm_name + " " + selected_version;
+        return false;
+    }
+
+    const std::filesystem::path runner_path = root / binary_rel;
+    if (!std::filesystem::exists(runner_path, ec)) {
+        error = "algorithm binary not found: " + runner_path.string();
+        return false;
+    }
+
+    if (!std::filesystem::exists(input_file, ec)) {
+        error = "input file not found: " + input_file;
+        return false;
+    }
+
+    // 3. 准备输出目录并启动算法二进制。
+    const std::filesystem::path abs_output_dir = AbsolutePath(output_dir);
+    std::filesystem::create_directories(abs_output_dir, ec);
+    if (ec) {
+        error = "failed to create output directory: " + ec.message();
+        return false;
+    }
+
+    const std::filesystem::path log_path = abs_output_dir / "run.log";
+    const std::filesystem::path abs_input = AbsolutePath(input_file);
+    const std::filesystem::path abs_runner = AbsolutePath(runner_path);
+
+    std::vector<std::string> args = {
+        abs_runner.string(),
+        "-i",
+        abs_input.string(),
+        "-o",
+        abs_output_dir.string()
+    };
+
+    if (!RunCommand(args, log_path)) {
+        error = ReadTextFile(log_path);
+        if (error.empty()) {
+            error = "algorithm run failed";
+        }
+        return false;
+    }
+    return true;
+}
+
 bool AlgorithmVersionManager::ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const
 {
     algorithms.clear();

@@ -59,3 +59,32 @@ bin/algorithms/<algorithm>/vN/runner            # 编译产物
 ```
 
 编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。
+
+## 算法运行
+
+已入库并编译成功的算法可以直接运行：
+
+```bash
+# 指定版本运行
+./bin/algo_manager run \
+  -i examples/input/input1.json \
+  -o output/ring_run \
+  -n ring_all_reduce \
+  -v v1
+
+# 不指定版本时默认使用最新版本
+./bin/algo_manager run \
+  -i examples/input/input1.json \
+  -o output/ring_run_latest \
+  -n ring_all_reduce
+```
+
+参数说明：
+
+- `-i/--input`：输入 JSON 文件路径；
+- `-o/--output`：flows CSV 输出目录（每个 op 生成一个 `op_<下标>_<op>.csv`）；
+- `-n/--name/--algorithm`：已入库算法名称；
+- `-v/--version`：可选版本号（`v1`、`v2`...），省略时选择最新版本；
+- `-w/--workspace`：工作区根目录，默认 `.`。
+
+成功返回 `0`，失败时错误信息输出到 `stderr` 并返回 `1`。

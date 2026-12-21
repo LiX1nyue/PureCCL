@@ -16,6 +16,7 @@ struct RunOptions {
     std::string output_dir;
     std::string algorithm_name;
     std::string version;
+    std::string workspace_root = ".";
 };
 
 struct UploadOptions {
@@ -63,7 +64,8 @@ int main(int argc, char* argv[])
         } else if (arg == "-c" || arg == "--class") {
             upload_options.class_name = argv[++i];
         } else if (arg == "-w" || arg == "--workspace") {
-            upload_options.workspace_root = argv[++i];
+            run_options.workspace_root = argv[++i];
+            upload_options.workspace_root = run_options.workspace_root;
         } else if (arg == "-p" || arg == "--compile-common" ||
                    arg == "--compile-common-dir") {
             upload_options.compile_common_dir = argv[++i];
@@ -71,7 +73,21 @@ int main(int argc, char* argv[])
     }
 
     if (mode == "run") {
-        // TODO: 根据 run_options 运行已入库算法。
+        AlgorithmVersionManager manager(run_options.workspace_root);
+        std::string error;
+        if (!manager.RunAlgorithm(run_options.input_file,
+                                  run_options.output_dir,
+                                  run_options.algorithm_name,
+                                  run_options.version,
+                                  error)) {
+            std::cerr << "run failed:\n" << error << '\n';
+            return 1;
+        }
+
+        std::cout << "run success: algorithm=" << run_options.algorithm_name
+                  << " version="
+                  << (run_options.version.empty() ? "latest" : run_options.version)
+                  << " output=" << run_options.output_dir << '\n';
         return 0;
     }
 

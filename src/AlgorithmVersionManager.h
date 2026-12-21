@@ -40,6 +40,16 @@ public:
     // 查询所有已入库算法版本的名字、版本号和 UID。
     bool ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const;
 
+    // 运行已入库算法：根据 algorithm_name + version 定位二进制；
+    // version 为空时默认选择最新版本。读取 input_file 并将 flows CSV 落盘到 output_dir。
+    // 失败时通过 error 返回错误信息。
+    bool RunAlgorithm(
+        const std::string& input_file,
+        const std::string& output_dir,
+        const std::string& algorithm_name,
+        const std::string& version,
+        std::string& error) const;
+
     const std::string& GetWorkspaceRoot() const
     {
         return workspace_root_;
