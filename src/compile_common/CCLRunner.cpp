@@ -12,6 +12,7 @@ Status CCLRunner::RunAlgorithm(
     const TopoContext& topoContext,
     const OpTask& task) const
 {
+    algorithm.SetTaskContext(task);
     algorithm.SetOutputPath(output_path_);
     return algorithm.Run(topoContext, task);
 }

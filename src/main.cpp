@@ -27,6 +27,16 @@ struct UploadOptions {
     std::string compile_common_dir = "src/compile_common";
 };
 
+bool TakeValue(int argc, char* argv[], int& index, const std::string& arg, std::string& value)
+{
+    if (index + 1 >= argc) {
+        std::cerr << "missing value for " << arg << '\n';
+        return false;
+    }
+    value = argv[++index];
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -37,6 +47,7 @@ int main(int argc, char* argv[])
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
+        std::string value;
 
         // 模式选择：支持子命令或 --mode。
         if (arg == "run" || arg == "--run") {
@@ -45,34 +56,63 @@ int main(int argc, char* argv[])
                    arg == "--upload" || arg == "--manage") {
             mode = "upload";
         } else if (arg == "-m" || arg == "--mode") {
-            mode = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, mode)) {
+                return 2;
+            }
         }
         // 运行算法参数。
         else if (arg == "-i" || arg == "--input") {
-            run_options.input_file = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, run_options.input_file)) {
+                return 2;
+            }
         } else if (arg == "-o" || arg == "--output") {
-            run_options.output_dir = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, run_options.output_dir)) {
+                return 2;
+            }
         } else if (arg == "-n" || arg == "--name" || arg == "--algorithm") {
-            run_options.algorithm_name = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, run_options.algorithm_name)) {
+                return 2;
+            }
             upload_options.algorithm_name = run_options.algorithm_name;
         } else if (arg == "-v" || arg == "--version") {
-            run_options.version = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, run_options.version)) {
+                return 2;
+            }
         }
         // 上传/管理算法参数。
         else if (arg == "-f" || arg == "--file" || arg == "--source") {
-            upload_options.source_file = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, upload_options.source_file)) {
+                return 2;
+            }
         } else if (arg == "-c" || arg == "--class") {
-            upload_options.class_name = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, upload_options.class_name)) {
+                return 2;
+            }
         } else if (arg == "-w" || arg == "--workspace") {
-            run_options.workspace_root = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, run_options.workspace_root)) {
+                return 2;
+            }
             upload_options.workspace_root = run_options.workspace_root;
         } else if (arg == "-p" || arg == "--compile-common" ||
                    arg == "--compile-common-dir") {
-            upload_options.compile_common_dir = argv[++i];
+            if (!TakeValue(argc, argv, i, arg, upload_options.compile_common_dir)) {
+                return 2;
+            }
+        } else {
+            std::cerr << "unknown argument: " << arg << '\n';
+            return 2;
         }
     }
 
     if (mode == "run") {
+        if (run_options.input_file.empty() || run_options.output_dir.empty() ||
+            run_options.algorithm_name.empty()) {
+            std::cerr << "usage: " << argv[0]
+                      << " run -i <input.json> -o <output_dir> -n <algorithm> [-v <version>]"
+                      << " [-w <workspace_root>]\n";
+            return 2;
+        }
+
         AlgorithmVersionManager manager(run_options.workspace_root);
         std::string error;
         if (!manager.RunAlgorithm(run_options.input_file,
@@ -92,6 +132,15 @@ int main(int argc, char* argv[])
     }
 
     if (mode == "upload") {
+        if (upload_options.source_file.empty() ||
+            upload_options.algorithm_name.empty() ||
+            upload_options.class_name.empty()) {
+            std::cerr << "usage: " << argv[0]
+                      << " upload -f <source_file> -n <algorithm> -c <class_name>"
+                      << " [-w <workspace_root>] [-p <compile_common_dir>]\n";
+            return 2;
+        }
+
         AlgorithmVersionManager manager(upload_options.workspace_root);
         AlgorithmVersionInfo info;
         std::string compile_error;
@@ -114,5 +163,7 @@ int main(int argc, char* argv[])
         return 0;
     }
 
-    return 0;
+    std::cerr << "usage: " << argv[0]
+              << " <run|upload> [options]\n";
+    return 2;
 }

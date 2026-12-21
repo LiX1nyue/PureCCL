@@ -60,6 +60,8 @@ bin/algorithms/<algorithm>/vN/runner            # 编译产物
 
 编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。
 
+如果上传的算法名在工作区中已存在，会自动追加后缀生成新名称，例如 `ring_all_reduce` 已存在时，下次上传得到 `ring_all_reduce(1)`，再次重复得到 `ring_all_reduce(2)`，并在输出信息的 `algorithm=` 字段返回实际入库名称。
+
 ## 算法运行
 
 已入库并编译成功的算法可以直接运行：

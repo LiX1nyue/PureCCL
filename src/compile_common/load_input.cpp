@@ -3,6 +3,9 @@
 
 #include "load_input.h"
 
+#include <exception>
+#include <unordered_set>
+
 #include <boost/property_tree/json_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
@@ -66,13 +69,64 @@ void ParseOps(const ptree& root, std::vector<OpTask>& taskList)
     }
 }
 
+bool ValidateTopology(const TopoContext& topoContext)
+{
+    if (topoContext.server_list.empty()) {
+        return false;
+    }
+
+    std::unordered_set<uint32_t> all_ranks;
+    for (const ServerInfo& server : topoContext.server_list) {
+        if (server.serId.empty() || server.rankIds.empty()) {
+            return false;
+        }
+        for (uint32_t rank : server.rankIds) {
+            if (!all_ranks.insert(rank).second) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool ValidateTasks(const TopoContext& topoContext, const std::vector<OpTask>& taskList)
+{
+    for (const OpTask& task : taskList) {
+        if (task.op.empty() || task.rankIds.empty()) {
+            return false;
+        }
+        std::unordered_set<uint32_t> ranks;
+        for (uint32_t rank : task.rankIds) {
+            if (!ranks.insert(rank).second) {
+                return false;
+            }
+            RankCoordinate coordinate;
+            if (!topoContext.GetRankCoordinate(rank, coordinate)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 bool loadinput(std::string file_path, TopoContext& topoContext, std::vector<OpTask>& taskList)
 {
-    ptree root;
-    boost::property_tree::read_json(file_path, root);
-    ParseCluster(root.get_child("cluster"), topoContext);
-    ParseOps(root, taskList);
-    return true;
+    try {
+        ptree root;
+        boost::property_tree::read_json(file_path, root);
+        ParseCluster(root.get_child("cluster"), topoContext);
+        ParseOps(root, taskList);
+        if (!ValidateTopology(topoContext) || !ValidateTasks(topoContext, taskList)) {
+            topoContext = TopoContext{};
+            taskList.clear();
+            return false;
+        }
+        return true;
+    } catch (const std::exception&) {
+        topoContext = TopoContext{};
+        taskList.clear();
+        return false;
+    }
 }

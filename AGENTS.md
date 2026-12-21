@@ -20,7 +20,7 @@
 
 - `compile_common/`：`CCLTypes.h`（全部数据结构）、`CCLBase.h/.cpp`（算法基类 + `GetElementSize`）、`CCLRunner.h/.cpp`（框架运行器）、`load_input.h/.cpp`（JSON 解析，`loadinput`）、`main.cpp`（内层算法二进制入口）。
 - `main.cpp` 读取 `-i/--input` 与 `-o/--output`（输出目录），顺序处理 `taskList` 中全部 ops：每个 op 按编译期宏 `PURECCL_ALGORITHM_CLASS` 新建算法实例，通过 `CCLRunner` 落盘到 `op_<三位下标>_<op>.csv`；有 op 失败时继续处理后续 op，最终返回非零。算法注册/编译/版本管理程序尚未实现。
-- `ExucuteDataTransfer` 已实现：每个请求生成一条 `FlowNode`，按源/目的 rank 的最近流建立依赖，当前假定输入均合法、不做安全性校验（隐患记录在 `安全性存疑文件.md`）。`OutputFlowCSV` 已实现：按九列格式写 flows CSV；输出路径只能由 `main` 构造 `CCLRunner(output_path)` 后经 `RunAlgorithm()` 注入 `CCLBase`，用户算法只能调用无参 `OutputFlowCSV()`，路径为空/写文件失败返回 -1。
+- `ExucuteDataTransfer` 已实现：每个请求生成一条 `FlowNode`，按源/目的 rank 的最近流建立依赖，并校验请求类型、rank、数据类型、归约操作、数据大小和偏移范围（修复记录见 `安全性存疑文件.md`）。`OutputFlowCSV` 已实现：按九列格式写 flows CSV；输出路径只能由 `main` 构造 `CCLRunner(output_path)` 后经 `RunAlgorithm()` 注入 `CCLBase`，用户算法只能调用无参 `OutputFlowCSV()`，路径为空/写文件失败返回 -1。
 - `input/input1.json`：示例输入。`docs/`：需求文档 + 上游 hccl-vm HTTP 接口文档。
 
 ## 算法 API 约定（改代码前先看）

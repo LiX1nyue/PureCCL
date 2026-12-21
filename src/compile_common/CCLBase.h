@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "CCLTypes.h"
 
@@ -16,7 +17,7 @@ public:
     virtual ~CCLBase() = default;
 
     // 提交一条数据搬运/归约请求，在流矩阵中追加一条流，并按 rank 建立前后依赖。
-    // 当前假设调用方传入的请求数据均合法，不做拓扑/数据合法性校验（见 安全性存疑文件.md）。
+    // 会校验请求类型、rank、数据类型、归约操作、数据大小和偏移范围。
     virtual Status ExucuteDataTransfer(
         const TopoContext& topoContext,
         const Request& request
@@ -50,9 +51,21 @@ private:
         output_path_ = output_path;
     }
 
+    // 仅框架运行器可注入当前任务的上下文，用于校验 rank 与内存范围。
+    void SetTaskContext(const OpTask& task) const
+    {
+        has_task_context_ = true;
+        task_data_size_ = task.data_size;
+        allowed_ranks_.clear();
+        allowed_ranks_.insert(task.rankIds.begin(), task.rankIds.end());
+    }
+
     mutable std::string output_path_;
     mutable FlowMatrix flow_matrix_;
     // 每个 rank 最近一条涉及的流在 flow_matrix_.flows 中的下标，用于连接依赖。
     mutable std::unordered_map<uint32_t, size_t> last_flow_index_by_rank_;
+    mutable bool has_task_context_ = false;
+    mutable uint64_t task_data_size_ = 0;
+    mutable std::unordered_set<uint32_t> allowed_ranks_;
     mutable uint64_t next_flow_id_ = 0;
 };

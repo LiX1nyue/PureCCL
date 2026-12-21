@@ -87,6 +87,15 @@ bool WriteManifest(const std::filesystem::path& manifest_path, const ManifestDat
     return out.good();
 }
 
+bool IsValidPathComponent(const std::string& value)
+{
+    if (value.empty() || value == "." || value == "..") {
+        return false;
+    }
+    return value.find('/') == std::string::npos &&
+           value.find('\\') == std::string::npos;
+}
+
 void CleanupBinaryArtifacts(const std::filesystem::path& binary_path)
 {
     std::error_code ec;
@@ -208,12 +217,36 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     std::string& compile_error) const
 {
     compile_error.clear();
-    const std::filesystem::path root(workspace_root_);
-    const std::filesystem::path algorithm_dir = root / "algorithms" / algorithm_name;
+    if (!IsValidPathComponent(algorithm_name)) {
+        compile_error = "invalid algorithm name";
+        return false;
+    }
+    if (class_name.empty()) {
+        compile_error = "class name is empty";
+        return false;
+    }
+    if (!std::filesystem::exists(source_file)) {
+        compile_error = "source file not found: " + source_file;
+        return false;
+    }
 
-    // 1. 先分配目标版本号（编译成功后才会真正创建该入库目录）。
-    int max_version = 0;
+    const std::filesystem::path root(workspace_root_);
+    const std::filesystem::path algorithms_root = root / "algorithms";
     std::error_code ec;
+
+    // 1. 解决算法重名：若目录已存在，自动追加 (1)、(2)... 后缀。
+    std::string final_algorithm_name = algorithm_name;
+    int name_suffix = 0;
+    while (std::filesystem::exists(algorithms_root / final_algorithm_name, ec)) {
+        ec.clear();
+        ++name_suffix;
+        final_algorithm_name =
+            algorithm_name + "(" + std::to_string(name_suffix) + ")";
+    }
+    const std::filesystem::path algorithm_dir = algorithms_root / final_algorithm_name;
+
+    // 2. 分配目标版本号（编译成功后才会真正创建该入库目录）。
+    int max_version = 0;
     if (std::filesystem::exists(algorithm_dir, ec)) {
         for (const auto& entry : std::filesystem::directory_iterator(algorithm_dir, ec)) {
             if (!entry.is_directory(ec)) {
@@ -227,12 +260,12 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     }
     const std::string version = "v" + std::to_string(max_version + 1);
 
-    // 2. 先复制源码到编译区域并编译生成二进制；失败时直接返回编译报错，不入库。
+    // 3. 先复制源码到编译区域并编译生成二进制；失败时直接返回编译报错，不入库。
     const std::filesystem::path build_rel =
-        std::filesystem::path("build") / "algorithms" / algorithm_name / version;
+        std::filesystem::path("build") / "algorithms" / final_algorithm_name / version;
     const std::filesystem::path build_dir = root / build_rel;
     const std::filesystem::path binary_rel =
-        std::filesystem::path("bin") / "algorithms" / algorithm_name / version / "runner";
+        std::filesystem::path("bin") / "algorithms" / final_algorithm_name / version / "runner";
     const std::filesystem::path binary_path = root / binary_rel;
 
     std::filesystem::path log_path;
@@ -296,7 +329,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
 
     ManifestData manifest;
     manifest.uid = uid;
-    manifest.algorithm = algorithm_name;
+    manifest.algorithm = final_algorithm_name;
     manifest.class_name = class_name;
     manifest.version = version;
     manifest.status = "built";
@@ -323,7 +356,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     }
 
     result.uid = uid;
-    result.algorithm_name = algorithm_name;
+    result.algorithm_name = final_algorithm_name;
     result.version = version;
     result.source_path = target_file.lexically_normal().string();
     return true;
@@ -337,6 +370,15 @@ bool AlgorithmVersionManager::RunAlgorithm(
     std::string& error) const
 {
     error.clear();
+    if (!IsValidPathComponent(algorithm_name)) {
+        error = "invalid algorithm name";
+        return false;
+    }
+    if (!version.empty() && !IsValidPathComponent(version)) {
+        error = "invalid version";
+        return false;
+    }
+
     const std::filesystem::path root(workspace_root_);
     const std::filesystem::path algorithm_dir = root / "algorithms" / algorithm_name;
     std::error_code ec;
