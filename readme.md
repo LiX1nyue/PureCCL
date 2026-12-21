@@ -10,17 +10,74 @@ PureCCL 是一个轻量级的集合通信算法框架。它接收组网拓扑与
 - `examples/input/`：拓扑与通信消息示例
 - `docs/`：需求与接口文档
 
+## Docker 编译与运行环境
+
+本项目提供两个 Docker 镜像：
+
+- `pureccl-compile:ubuntu24.04`：编译容器，包含 `g++`、Boost 头文件，用于编译算法源码；
+- `pureccl-run:ubuntu24.04`：运行容器，仅包含运行算法二进制所需的最小运行库。
+
+### 1. 构建镜像并编译管理器
+
+```bash
+./docker/build.sh
+```
+
+脚本会：
+
+1. 构建 `docker/Dockerfile.compile` 和 `docker/Dockerfile.run`；
+2. 在编译容器中编译宿主机使用的版本管理器：
+
+```text
+bin/algo_manager
+```
+
+镜像名可以通过环境变量覆盖：
+
+```bash
+PURECCL_COMPILE_IMAGE=my-compile:latest \
+PURECCL_RUN_IMAGE=my-run:latest \
+./docker/build.sh
+```
+
+### 2. 容器隔离策略
+
+`algo_manager` 在宿主机运行，但内部会启动隔离容器执行用户代码：
+
+- 编译阶段：
+  - 使用编译镜像；
+  - `--network none`；
+  - `--cap-drop ALL`；
+  - `--security-opt no-new-privileges`；
+  - 非 root 用户（当前 uid:gid）；
+  - 只读根文件系统 + 临时 `/tmp`；
+  - 只读挂载 `src/compile_common`，仅可写当前构建目录；
+  - 限制 pids、内存、CPU。
+
+- 运行阶段：
+  - 使用运行镜像；
+  - 只读挂载 runner 和输入 JSON 到 `/sandbox`；
+  - 仅将本次输出目录挂载到 `/output`；
+  - 无网络、只读根文件系统、非 root、cap-drop、资源限制和只读临时目录。
+
 ## 算法上传（编译入库）
 
 ### 1. 编译算法版本管理器
 
-在仓库根目录执行：
+推荐使用 Docker 方式：
+
+```bash
+./docker/build.sh
+```
+
+也可以直接在宿主机编译（需要本机有 g++、Boost，且 Docker 中已存在上述两个镜像）：
 
 ```bash
 g++ -std=c++17 -Wall -Wextra \
   src/main.cpp \
   src/AlgorithmVersionManager.cpp \
   src/AlgorithmUtils.cpp \
+  src/DockerSandbox.cpp \
   -o bin/algo_manager
 ```
 
@@ -90,3 +147,5 @@ bin/algorithms/<algorithm>/vN/runner            # 编译产物
 - `-w/--workspace`：工作区根目录，默认 `.`。
 
 成功返回 `0`，失败时错误信息输出到 `stderr` 并返回 `1`。
+
+注意：当前 `upload` 和 `run` 默认通过 Docker 容器执行编译和运行，需要先执行 `./docker/build.sh` 构建镜像；运行时会自动在 `<output_dir>/run.log` 中记录容器执行命令和输出。
