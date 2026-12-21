@@ -1,0 +1,50 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+// 算法入库结果：记录分配到的 UID、版本和入库后的源码路径。
+struct AlgorithmVersionInfo {
+    std::string uid;          // 该版本唯一标识
+    std::string algorithm_name;
+    std::string version;      // 例如 "v1" / "v2"
+    std::string source_path;  // 入库后的源码文件路径
+};
+
+// 算法摘要信息：用于按名称/UID 查询已入库算法。
+struct AlgorithmSummary {
+    std::string uid;
+    std::string algorithm_name;
+    std::string version;
+};
+
+// 算法版本管理器：负责用户算法源码的编译入库与版本管理。
+class AlgorithmVersionManager {
+public:
+    // workspace_root 为仓库根目录，默认使用当前目录。
+    // 入库目录结构：
+    //   algorithms/<algorithm>/<version>/source/<source_file_name>
+    explicit AlgorithmVersionManager(std::string workspace_root = ".");
+
+    // 先编译指定位置的算法源码：复制到编译区域并生成二进制文件；
+    // 编译成功后再将源码移动入库、分配版本/UID 并写入带构建信息的 manifest；
+    // 编译失败时不入库，通过 compile_error 返回编译报错（含编译日志内容）。
+    bool CompileAndMoveAlgorithmIntoRepository(
+        const std::string& source_file,
+        const std::string& algorithm_name,
+        const std::string& class_name,
+        const std::string& compile_common_dir,
+        AlgorithmVersionInfo& result,
+        std::string& compile_error) const;
+
+    // 查询所有已入库算法版本的名字、版本号和 UID。
+    bool ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const;
+
+    const std::string& GetWorkspaceRoot() const
+    {
+        return workspace_root_;
+    }
+
+private:
+    std::string workspace_root_;
+};

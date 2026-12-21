@@ -77,7 +77,7 @@ public:
         // 阶段一：Reduce-Scatter，每跳用 kWriteReduce 表示“远端写 + 归约”。
         for (size_t s = 0; s < rounds; ++s) {
             for (size_t i = 0; i < rank_count; ++i) {
-                const size_t next = (i + 1) % rank_count;
+                const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
                 const size_t chunk = (i + rank_count - s) % rank_count;
 
                 Request request;
@@ -100,7 +100,7 @@ public:
         // 阶段二：AllGather，每跳用 kWrite 表示远端写。
         for (size_t t = 0; t < rounds; ++t) {
             for (size_t i = 0; i < rank_count; ++i) {
-                const size_t next = (i + 1) % rank_count;
+                const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
                 const size_t chunk = (i + 1 + rank_count - t) % rank_count;
 
                 Request request;
