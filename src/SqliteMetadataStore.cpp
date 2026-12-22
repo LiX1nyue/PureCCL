@@ -3,7 +3,6 @@
 #include <sqlite3.h>
 
 #include <system_error>
-#include <unordered_set>
 
 namespace {
 
@@ -148,12 +147,6 @@ std::string ColumnText(sqlite3_stmt* statement, int column)
                            : std::string(reinterpret_cast<const char*>(text));
 }
 
-std::string VersionKey(const std::string& algorithm_name,
-                       const std::string& version)
-{
-    return algorithm_name + '\x1f' + version;
-}
-
 bool BindVersionFields(Statement& statement,
                        const AlgorithmVersionMetadata& version,
                        std::string& error)
@@ -189,30 +182,13 @@ const char* kInsertVersionSql =
     "binary_path, build_log, built_at"
     ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
-const char* kUpsertVersionSql =
-    "INSERT INTO algorithm_versions ("
+const char* kInsertOrIgnoreVersionSql =
+    "INSERT OR IGNORE INTO algorithm_versions ("
     "algorithm_id, uid, version, class_name, status, "
     "source_file, source_path, original_path, source_size, source_sha256, "
     "ingested_at, created_at, build_status, compiler, compile_common, "
     "binary_path, build_log, built_at"
-    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-    "ON CONFLICT(algorithm_id, version) DO UPDATE SET "
-    "uid = excluded.uid, "
-    "class_name = excluded.class_name, "
-    "status = excluded.status, "
-    "source_file = excluded.source_file, "
-    "source_path = excluded.source_path, "
-    "original_path = excluded.original_path, "
-    "source_size = excluded.source_size, "
-    "source_sha256 = excluded.source_sha256, "
-    "ingested_at = excluded.ingested_at, "
-    "created_at = excluded.created_at, "
-    "build_status = excluded.build_status, "
-    "compiler = excluded.compiler, "
-    "compile_common = excluded.compile_common, "
-    "binary_path = excluded.binary_path, "
-    "build_log = excluded.build_log, "
-    "built_at = excluded.built_at;";
+    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
 } // namespace
 
@@ -321,7 +297,7 @@ bool SqliteMetadataStore::GetOrCreateAlgorithmId(
 
 bool SqliteMetadataStore::WriteVersion(
     const AlgorithmVersionMetadata& version,
-    bool upsert,
+    bool ignore_conflicts,
     std::string& error) const
 {
     int64_t algorithm_id = 0;
@@ -335,7 +311,10 @@ bool SqliteMetadataStore::WriteVersion(
     AlgorithmVersionMetadata stored = version;
     stored.algorithm_id = algorithm_id;
 
-    Statement statement(db_, upsert ? kUpsertVersionSql : kInsertVersionSql, error);
+    Statement statement(db_,
+                        ignore_conflicts ? kInsertOrIgnoreVersionSql
+                                         : kInsertVersionSql,
+                        error);
     if (!statement.Valid() ||
         !BindVersionFields(statement, stored, error) ||
         !statement.StepDone(error)) {
@@ -368,13 +347,16 @@ bool SqliteMetadataStore::SaveVersion(
     return true;
 }
 
-bool SqliteMetadataStore::SyncVersions(
+bool SqliteMetadataStore::ImportLegacyVersions(
     const std::vector<AlgorithmVersionMetadata>& versions,
     std::string& error) const
 {
     if (db_ == nullptr) {
         error = "metadata database is not open";
         return false;
+    }
+    if (versions.empty()) {
+        return true;
     }
     if (!Exec("BEGIN IMMEDIATE;", error)) {
         return false;
@@ -385,68 +367,11 @@ bool SqliteMetadataStore::SyncVersions(
         Exec("ROLLBACK;", ignored);
     };
 
-    std::unordered_set<std::string> manifest_keys;
-    manifest_keys.reserve(versions.size());
     for (const AlgorithmVersionMetadata& version : versions) {
         if (!WriteVersion(version, true, error)) {
             rollback();
             return false;
         }
-        manifest_keys.insert(VersionKey(version.algorithm_name, version.version));
-    }
-
-    struct ExistingVersion {
-        int64_t id = 0;
-        std::string key;
-    };
-    std::vector<ExistingVersion> existing_versions;
-    {
-        Statement select(
-            db_,
-            "SELECT v.id, a.name, v.version "
-            "FROM algorithm_versions v JOIN algorithms a ON a.id = v.algorithm_id;",
-            error);
-        if (!select.Valid()) {
-            rollback();
-            return false;
-        }
-        while (true) {
-            const int rc = select.Step(error);
-            if (rc == SQLITE_DONE) {
-                break;
-            }
-            if (rc != SQLITE_ROW) {
-                rollback();
-                return false;
-            }
-            ExistingVersion existing;
-            existing.id = sqlite3_column_int64(select.Get(), 0);
-            existing.key = VersionKey(ColumnText(select.Get(), 1),
-                                      ColumnText(select.Get(), 2));
-            existing_versions.push_back(std::move(existing));
-        }
-    }
-
-    for (const ExistingVersion& existing : existing_versions) {
-        if (manifest_keys.find(existing.key) != manifest_keys.end()) {
-            continue;
-        }
-        Statement remove(db_,
-                         "DELETE FROM algorithm_versions WHERE id = ?;",
-                         error);
-        if (!remove.Valid() ||
-            !remove.BindInt64(1, existing.id, error) ||
-            !remove.StepDone(error)) {
-            rollback();
-            return false;
-        }
-    }
-
-    if (!Exec("DELETE FROM algorithms WHERE id NOT IN "
-              "(SELECT DISTINCT algorithm_id FROM algorithm_versions);",
-              error)) {
-        rollback();
-        return false;
     }
 
     if (!Exec("COMMIT;", error)) {

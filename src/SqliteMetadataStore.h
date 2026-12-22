@@ -58,10 +58,9 @@ public:
     // 创建数据库文件与表结构，并启用外键约束。
     bool Open(std::string& error);
 
-    // 用磁盘上的 manifest 列表同步版本元数据：
-    // 存在的版本会 upsert，磁盘上已不存在的版本会从数据库清理。
-    bool SyncVersions(const std::vector<AlgorithmVersionMetadata>& versions,
-                      std::string& error) const;
+    // 导入旧工作区遗留的 manifest 元数据；已存在的版本不覆盖。
+    bool ImportLegacyVersions(const std::vector<AlgorithmVersionMetadata>& versions,
+                              std::string& error) const;
 
     // 新增一个算法版本记录；发生冲突时返回失败。
     bool SaveVersion(const AlgorithmVersionMetadata& version,
@@ -94,7 +93,7 @@ private:
                                 int64_t& algorithm_id,
                                 std::string& error) const;
     bool WriteVersion(const AlgorithmVersionMetadata& version,
-                      bool upsert,
+                      bool ignore_conflicts,
                       std::string& error) const;
     bool ReadVersion(sqlite3_stmt* statement,
                      AlgorithmVersionMetadata& version) const;
