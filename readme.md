@@ -34,7 +34,7 @@ ls output/ring_run/
 
 ## 目录结构
 
-- `src/`：算法版本管理器，包含入口 `main.cpp`、`AlgorithmVersionManager.*`、`AlgorithmUtils.*`
+- `src/`：算法版本管理器，包含入口 `main.cpp`、`AlgorithmVersionManager.*`、`SqliteMetadataStore.*`、`AlgorithmUtils.*`
 - `src/compile_common/`：框架公共编译文件，包含 `CCLBase.h` 与内层入口 `main.cpp`
 - `examples/algorithm/`：示例算法，如 `ring_allreduce.cpp`
 - `examples/input/`：拓扑与通信消息示例
@@ -44,7 +44,7 @@ ls output/ring_run/
 
 本项目提供两个 Docker 镜像：
 
-- `pureccl-compile:ubuntu24.04`：编译容器，包含 `g++`、Boost 头文件，用于编译算法源码；
+- `pureccl-compile:ubuntu24.04`：编译容器，包含 `g++`、Boost 头文件、SQLite 头文件，用于编译算法源码和版本管理器；
 - `pureccl-run:ubuntu24.04`：运行容器，仅包含运行算法二进制所需的最小运行库。
 
 ### 1. 构建镜像并编译管理器
@@ -100,7 +100,7 @@ PURECCL_RUN_IMAGE=my-run:latest \
 ./docker/build.sh
 ```
 
-也可以直接在宿主机编译（需要本机有 g++、Boost，且 Docker 中已存在上述两个镜像）：
+也可以直接在宿主机编译（需要本机有 g++、Boost、SQLite3 开发库，且 Docker 中已存在上述两个镜像）：
 
 ```bash
 g++ -std=c++17 -Wall -Wextra \
@@ -108,6 +108,8 @@ g++ -std=c++17 -Wall -Wextra \
   src/AlgorithmVersionManager.cpp \
   src/AlgorithmUtils.cpp \
   src/DockerSandbox.cpp \
+  src/SqliteMetadataStore.cpp \
+  -lsqlite3 \
   -o bin/algo_manager
 ```
 
@@ -141,13 +143,20 @@ upload success: algorithm=ring_all_reduce version=v1 uid=... source=./algorithms
 ```text
 algorithms/<algorithm>/vN/source/<source_file>  # 入库源码
 algorithms/<algorithm>/vN/manifest.json         # 版本与构建信息
+.pureccl/metadata.db                            # SQLite 元数据库（算法版本与运行记录）
 build/algorithms/<algorithm>/vN/compile.log     # 编译日志
 bin/algorithms/<algorithm>/vN/runner            # 编译产物
 ```
 
+`.pureccl/metadata.db` 使用 SQLite 管理算法版本元数据和运行记录，启动时会自动从现有 `manifest.json` 同步/导入数据；`manifest.json` 仍保留用于兼容和查看。运行时每次执行结果也会记录到 `runs` 表中。
+
 编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。
 
-如果上传的算法名在工作区中已存在，会自动追加后缀生成新名称，例如 `ring_all_reduce` 已存在时，下次上传得到 `ring_all_reduce(1)`，再次重复得到 `ring_all_reduce(2)`，并在输出信息的 `algorithm=` 字段返回实际入库名称。
+如果上传的算法名在工作区中已存在，会自动追加后缀生成新名称，例如 `ring_all_reduce` 已存在时，下次上传得到 `ring_all_reduce(1)`，再次重复得到 `ring_all_reduce(2)`，并在输出信息的 `algorithm=` 字段返回实际入库名称；触发自动重命名时，控制台还会输出类似提示：
+
+```text
+notice: algorithm name 'ring_all_reduce' already exists, renamed to 'ring_all_reduce(1)'
+```
 
 ## 算法运行
 

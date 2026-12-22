@@ -28,4 +28,6 @@ docker run --rm \
         src/AlgorithmVersionManager.cpp \
         src/AlgorithmUtils.cpp \
         src/DockerSandbox.cpp \
+        src/SqliteMetadataStore.cpp \
+        -lsqlite3 \
         -o bin/algo_manager

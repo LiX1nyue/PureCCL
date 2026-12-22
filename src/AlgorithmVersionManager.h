@@ -9,6 +9,7 @@ struct AlgorithmVersionInfo {
     std::string algorithm_name;
     std::string version;      // 例如 "v1" / "v2"
     std::string source_path;  // 入库后的源码文件路径
+    std::string renamed_from; // 触发自动重命名时的原始算法名，未重命名为空
 };
 
 // 算法摘要信息：用于按名称/UID 查询已入库算法。

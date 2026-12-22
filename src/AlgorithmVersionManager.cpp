@@ -15,6 +15,7 @@
 
 #include "AlgorithmUtils.h"
 #include "DockerSandbox.h"
+#include "SqliteMetadataStore.h"
 
 using algorithm_utils::AbsolutePath;
 using algorithm_utils::ComputeFileSha256;
@@ -104,6 +105,128 @@ void CleanupBinaryArtifacts(const std::filesystem::path& binary_path)
     std::filesystem::remove(binary_path.parent_path().parent_path(), ec);
 }
 
+std::filesystem::path MetadataDatabasePath(const std::filesystem::path& root)
+{
+    return root / ".pureccl" / "metadata.db";
+}
+
+AlgorithmVersionMetadata ToMetadata(const ManifestData& manifest)
+{
+    AlgorithmVersionMetadata metadata;
+    metadata.uid = manifest.uid;
+    metadata.algorithm_name = manifest.algorithm;
+    metadata.version = manifest.version;
+    metadata.class_name = manifest.class_name;
+    metadata.status = manifest.status;
+    metadata.source_file = manifest.source_file;
+    metadata.source_path = manifest.source_path;
+    metadata.original_path = manifest.original_path;
+    metadata.source_size = manifest.source_size;
+    metadata.source_sha256 = manifest.source_sha256;
+    metadata.ingested_at = manifest.ingested_at;
+    metadata.created_at = manifest.created_at;
+    metadata.build_status = manifest.build.status;
+    metadata.compiler = manifest.build.compiler;
+    metadata.compile_common = manifest.build.compile_common;
+    metadata.binary_path = manifest.build.binary;
+    metadata.build_log = manifest.build.log;
+    metadata.built_at = manifest.build.built_at;
+    return metadata;
+}
+
+bool ParseManifestVersion(const std::filesystem::path& manifest_path,
+                          AlgorithmVersionMetadata& metadata)
+{
+    try {
+        boost::property_tree::ptree root;
+        boost::property_tree::read_json(manifest_path.string(), root);
+
+        AlgorithmVersionMetadata parsed;
+        parsed.uid = root.get<std::string>("uid", "");
+        parsed.algorithm_name = root.get<std::string>("algorithm", "");
+        parsed.version = root.get<std::string>("version", "");
+        parsed.class_name = root.get<std::string>("class_name", "");
+        parsed.status = root.get<std::string>("status", "");
+        parsed.source_file = root.get<std::string>("source.file", "");
+        parsed.source_path = root.get<std::string>("source.path", "");
+        parsed.original_path = root.get<std::string>("source.original_path", "");
+        parsed.source_size = root.get<uint64_t>("source.size_bytes", 0);
+        parsed.source_sha256 = root.get<std::string>("source.sha256", "");
+        parsed.ingested_at = root.get<std::string>("source.ingested_at", "");
+        parsed.created_at = root.get<std::string>("created_at", "");
+        parsed.build_status = root.get<std::string>("build.status", "");
+        parsed.compiler = root.get<std::string>("build.compiler", "");
+        parsed.compile_common = root.get<std::string>("build.compile_common", "");
+        parsed.binary_path = root.get<std::string>("build.binary", "");
+        parsed.build_log = root.get<std::string>("build.log", "");
+        parsed.built_at = root.get<std::string>("build.built_at", "");
+
+        if (parsed.uid.empty() || parsed.algorithm_name.empty() ||
+            parsed.version.empty()) {
+            return false;
+        }
+        metadata = std::move(parsed);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+void CollectManifestVersions(
+    const std::filesystem::path& algorithms_root,
+    std::vector<AlgorithmVersionMetadata>& versions)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(algorithms_root, ec)) {
+        return;
+    }
+
+    for (const auto& algorithm_entry :
+         std::filesystem::directory_iterator(algorithms_root, ec)) {
+        if (ec) {
+            return;
+        }
+        if (!algorithm_entry.is_directory(ec)) {
+            continue;
+        }
+        for (const auto& version_entry :
+             std::filesystem::directory_iterator(algorithm_entry.path(), ec)) {
+            if (ec) {
+                return;
+            }
+            if (!version_entry.is_directory(ec)) {
+                continue;
+            }
+            const std::filesystem::path manifest_path =
+                version_entry.path() / "manifest.json";
+            if (!std::filesystem::exists(manifest_path, ec)) {
+                continue;
+            }
+            AlgorithmVersionMetadata metadata;
+            if (ParseManifestVersion(manifest_path, metadata)) {
+                versions.push_back(std::move(metadata));
+            }
+        }
+    }
+}
+
+bool OpenMetadataStore(const std::filesystem::path& root,
+                       SqliteMetadataStore& store,
+                       std::string& error)
+{
+    if (!store.Open(error)) {
+        return false;
+    }
+
+    std::vector<AlgorithmVersionMetadata> manifest_versions;
+    CollectManifestVersions(root / "algorithms", manifest_versions);
+    if (!store.SyncVersions(manifest_versions, error)) {
+        error = "failed to sync metadata database: " + error;
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 AlgorithmVersionManager::AlgorithmVersionManager(std::string workspace_root)
@@ -136,6 +259,11 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     const std::filesystem::path root(workspace_root_);
     const std::filesystem::path algorithms_root = root / "algorithms";
     std::error_code ec;
+
+    SqliteMetadataStore store(MetadataDatabasePath(root));
+    if (!OpenMetadataStore(root, store, compile_error)) {
+        return false;
+    }
 
     // 1. 解决算法重名：若目录已存在，自动追加 (1)、(2)... 后缀。
     std::string final_algorithm_name = algorithm_name;
@@ -220,11 +348,17 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     const std::string original_path = ec ? source_file : absolute_source.string();
 
     std::unordered_set<std::string> used_uids;
-    std::vector<AlgorithmSummary> existing_algorithms;
-    ListAlgorithms(existing_algorithms);
-    for (const AlgorithmSummary& algorithm : existing_algorithms) {
-        if (!algorithm.uid.empty()) {
-            used_uids.insert(algorithm.uid);
+    std::vector<AlgorithmVersionMetadata> existing_versions;
+    std::string db_error;
+    if (!store.ListVersions(existing_versions, db_error)) {
+        compile_error = "failed to list metadata: " + db_error;
+        std::filesystem::remove_all(version_dir, ec);
+        CleanupBinaryArtifacts(binary_path);
+        return false;
+    }
+    for (const AlgorithmVersionMetadata& existing : existing_versions) {
+        if (!existing.uid.empty()) {
+            used_uids.insert(existing.uid);
         }
     }
     const std::string uid = GenerateUid(used_uids);
@@ -258,10 +392,20 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
         return false;
     }
 
+    if (!store.SaveVersion(ToMetadata(manifest), db_error)) {
+        compile_error = "failed to save metadata to sqlite: " + db_error;
+        std::filesystem::remove_all(version_dir, ec);
+        CleanupBinaryArtifacts(binary_path);
+        return false;
+    }
+
     result.uid = uid;
     result.algorithm_name = final_algorithm_name;
     result.version = version;
     result.source_path = target_file.lexically_normal().string();
+    if (final_algorithm_name != algorithm_name) {
+        result.renamed_from = algorithm_name;
+    }
     return true;
 }
 
@@ -283,65 +427,49 @@ bool AlgorithmVersionManager::RunAlgorithm(
     }
 
     const std::filesystem::path root(workspace_root_);
-    const std::filesystem::path algorithm_dir = root / "algorithms" / algorithm_name;
     std::error_code ec;
 
-    // 1. 确定版本号；未指定版本时选择最新 vN 版本。
-    std::string selected_version = version;
-    if (selected_version.empty()) {
-        int max_version = 0;
-        if (std::filesystem::exists(algorithm_dir, ec)) {
-            for (const auto& entry :
-                 std::filesystem::directory_iterator(algorithm_dir, ec)) {
-                if (!entry.is_directory(ec)) {
-                    continue;
-                }
-                const int version_number =
-                    ParseVersionNumber(entry.path().filename().string());
-                if (version_number > max_version) {
-                    max_version = version_number;
-                }
-            }
+    SqliteMetadataStore store(MetadataDatabasePath(root));
+    if (!OpenMetadataStore(root, store, error)) {
+        return false;
+    }
+
+    // 1. 从 SQLite 元数据中查找指定版本；未指定时选择最新 vN 版本。
+    AlgorithmVersionMetadata selected;
+    bool found = false;
+    std::string db_error;
+    if (version.empty()) {
+        if (!store.FindLatestVersion(algorithm_name, selected, found, db_error)) {
+            error = "failed to query metadata: " + db_error;
+            return false;
         }
-        if (max_version == 0) {
+        if (!found) {
             error = "no available algorithm version for " + algorithm_name;
             return false;
         }
-        selected_version = "v" + std::to_string(max_version);
+    } else {
+        if (!store.FindVersion(algorithm_name, version, selected, found, db_error)) {
+            error = "failed to query metadata: " + db_error;
+            return false;
+        }
+        if (!found) {
+            error = "algorithm version not found: " + algorithm_name + " " + version;
+            return false;
+        }
     }
 
-    // 2. 从 manifest 中读取构建状态和二进制路径。
-    const std::filesystem::path version_dir = algorithm_dir / selected_version;
-    const std::filesystem::path manifest_path = version_dir / "manifest.json";
-    if (!std::filesystem::exists(manifest_path, ec)) {
-        error = "manifest not found: " + manifest_path.string();
+    if (selected.build_status != "built" || selected.binary_path.empty()) {
+        error = "algorithm is not built: " + algorithm_name + " " + selected.version;
         return false;
     }
 
-    std::string build_status;
-    std::string binary_rel;
-    try {
-        boost::property_tree::ptree manifest;
-        boost::property_tree::read_json(manifest_path.string(), manifest);
-        build_status = manifest.get<std::string>("build.status", "");
-        binary_rel = manifest.get<std::string>("build.binary", "");
-    } catch (const std::exception& ex) {
-        error = std::string("failed to read manifest: ") + ex.what();
-        return false;
-    }
-
-    if (build_status != "built" || binary_rel.empty()) {
-        error = "algorithm is not built: " + algorithm_name + " " + selected_version;
-        return false;
-    }
-
-    const std::filesystem::path runner_path = root / binary_rel;
+    const std::filesystem::path runner_path = root / selected.binary_path;
     if (!std::filesystem::exists(runner_path, ec)) {
         error = "algorithm binary not found: " + runner_path.string();
         return false;
     }
 
-    // 限制 manifest 中的二进制只能位于 workspace/bin/algorithms 下。
+    // 限制元数据中的二进制只能位于 workspace/bin/algorithms 下。
     const std::filesystem::path abs_bin_root =
         AbsolutePath(root / "bin" / "algorithms");
     const std::filesystem::path abs_runner = AbsolutePath(runner_path);
@@ -367,65 +495,57 @@ bool AlgorithmVersionManager::RunAlgorithm(
     }
 
     const std::filesystem::path log_path = abs_output_dir / "run.log";
-    if (!docker_sandbox::RunAlgorithmBinary(runner_path,
-                                            input_file,
-                                            abs_output_dir,
-                                            log_path)) {
+    const std::string started_at = CurrentUtcTimestamp();
+    const bool run_ok = docker_sandbox::RunAlgorithmBinary(runner_path,
+                                                           input_file,
+                                                           abs_output_dir,
+                                                           log_path);
+    if (!run_ok) {
         error = ReadTextFile(log_path);
         if (error.empty()) {
             error = "algorithm run failed";
         }
-        return false;
     }
-    return true;
+
+    AlgorithmRunRecord run;
+    run.algorithm_name = algorithm_name;
+    run.version = selected.version;
+    run.uid = selected.uid;
+    run.input_file = input_file;
+    run.output_dir = abs_output_dir.string();
+    run.runner_path = runner_path.lexically_normal().string();
+    run.status = run_ok ? "success" : "failed";
+    run.error = run_ok ? std::string() : error;
+    run.started_at = started_at;
+    run.finished_at = CurrentUtcTimestamp();
+    std::string record_error;
+    store.RecordRun(run, record_error);
+
+    return run_ok;
 }
 
 bool AlgorithmVersionManager::ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const
 {
     algorithms.clear();
 
-    const std::filesystem::path algorithms_root =
-        std::filesystem::path(workspace_root_) / "algorithms";
-    std::error_code ec;
-    if (!std::filesystem::exists(algorithms_root, ec)) {
-        return true;
+    const std::filesystem::path root(workspace_root_);
+    SqliteMetadataStore store(MetadataDatabasePath(root));
+    std::string db_error;
+    if (!OpenMetadataStore(root, store, db_error)) {
+        return false;
     }
 
-    for (const auto& algorithm_entry :
-         std::filesystem::directory_iterator(algorithms_root, ec)) {
-        if (ec) {
-            return false;
-        }
-        if (!algorithm_entry.is_directory(ec)) {
-            continue;
-        }
-
-        for (const auto& version_entry :
-             std::filesystem::directory_iterator(algorithm_entry.path(), ec)) {
-            if (ec) {
-                return false;
-            }
-            if (!version_entry.is_directory(ec)) {
-                continue;
-            }
-
-            const std::filesystem::path manifest_path = version_entry.path() / "manifest.json";
-            if (!std::filesystem::exists(manifest_path, ec)) {
-                continue;
-            }
-
-            try {
-                boost::property_tree::ptree root;
-                boost::property_tree::read_json(manifest_path.string(), root);
-                AlgorithmSummary summary;
-                summary.uid = root.get<std::string>("uid", "");
-                summary.algorithm_name = root.get<std::string>("algorithm", "");
-                summary.version = root.get<std::string>("version", "");
-                algorithms.push_back(std::move(summary));
-            } catch (const std::exception&) {
-                continue;
-            }
-        }
+    std::vector<AlgorithmVersionMetadata> versions;
+    if (!store.ListVersions(versions, db_error)) {
+        return false;
+    }
+    algorithms.reserve(versions.size());
+    for (const AlgorithmVersionMetadata& version : versions) {
+        AlgorithmSummary summary;
+        summary.uid = version.uid;
+        summary.algorithm_name = version.algorithm_name;
+        summary.version = version.version;
+        algorithms.push_back(std::move(summary));
     }
 
     std::sort(algorithms.begin(), algorithms.end(),
