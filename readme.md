@@ -1,6 +1,36 @@
 # PureCCL
 
+![C++](https://img.shields.io/badge/C%2B%2B-17%2B-orange)
+![Docker](https://img.shields.io/badge/Docker-24.04-red)
+![License](https://img.shields.io/badge/License-Apache%202.0-blue)
+
 PureCCL 是一个轻量级的集合通信算法框架。它接收组网拓扑与通信消息，编译并管理用户上传的单文件 C++ 算法（如 Ring AllReduce），按算法描述的搬运与归约请求生成通信流矩阵，并以 flows CSV 格式输出，便于模拟与验证通信算法。
+
+## 快速开始
+
+```bash
+# 1. 构建 Docker 镜像并编译算法版本管理器
+./docker/build.sh
+
+# 2. 上传并编译示例算法 RingAllReduce
+./bin/algo_manager upload \
+  -f examples/algorithm/ring_allreduce.cpp \
+  -n ring_all_reduce \
+  -c RingAllReduce \
+  -w . \
+  -p src/compile_common
+
+# 3. 运行算法（省略 -v 时默认使用最新版本）
+./bin/algo_manager run \
+  -i examples/input/input1.json \
+  -o output/ring_run \
+  -n ring_all_reduce
+
+# 4. 查看生成的 flows CSV
+ls output/ring_run/
+```
+
+运行完成后，`output/ring_run/` 下会为每个 op 生成一个 `op_<三位下标>_<op>.csv`（例如 `op_000_allreduce.csv`），并生成记录容器执行信息的 `run.log`。
 
 ## 目录结构
 
