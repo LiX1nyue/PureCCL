@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
-#include <fstream>
 #include <system_error>
 #include <unordered_set>
 #include <utility>
@@ -21,72 +20,10 @@ using algorithm_utils::AbsolutePath;
 using algorithm_utils::ComputeFileSha256;
 using algorithm_utils::CurrentUtcTimestamp;
 using algorithm_utils::GenerateUid;
-using algorithm_utils::JsonEscape;
 using algorithm_utils::ParseVersionNumber;
 using algorithm_utils::ReadTextFile;
 
 namespace {
-
-struct ManifestBuildInfo {
-    std::string status;
-    std::string compiler;
-    std::string compile_common;
-    std::string binary;
-    std::string log;
-    std::string built_at;
-};
-
-struct ManifestData {
-    std::string uid;
-    std::string algorithm;
-    std::string class_name;
-    std::string version;
-    std::string status = "built";
-    std::string source_file;
-    std::string source_path;
-    std::string original_path;
-    uint64_t source_size = 0;
-    std::string source_sha256;
-    std::string ingested_at;
-    std::string created_at;
-    ManifestBuildInfo build;
-};
-
-bool WriteManifest(const std::filesystem::path& manifest_path, const ManifestData& data)
-{
-    std::ofstream out(manifest_path, std::ios::out | std::ios::trunc);
-    if (!out.is_open()) {
-        return false;
-    }
-
-    out << "{\n"
-        << "  \"manifest_version\": 1,\n"
-        << "  \"uid\": \"" << JsonEscape(data.uid) << "\",\n"
-        << "  \"algorithm\": \"" << JsonEscape(data.algorithm) << "\",\n"
-        << "  \"class_name\": \"" << JsonEscape(data.class_name) << "\",\n"
-        << "  \"version\": \"" << JsonEscape(data.version) << "\",\n"
-        << "  \"status\": \"" << JsonEscape(data.status) << "\",\n"
-        << "  \"source\": {\n"
-        << "    \"file\": \"" << JsonEscape(data.source_file) << "\",\n"
-        << "    \"path\": \"" << JsonEscape(data.source_path) << "\",\n"
-        << "    \"original_path\": \"" << JsonEscape(data.original_path) << "\",\n"
-        << "    \"size_bytes\": " << data.source_size << ",\n"
-        << "    \"sha256\": \"" << JsonEscape(data.source_sha256) << "\",\n"
-        << "    \"ingested_at\": \"" << JsonEscape(data.ingested_at) << "\"\n"
-        << "  },\n"
-        << "  \"created_at\": \"" << JsonEscape(data.created_at) << "\",\n"
-        << "  \"build\": {\n"
-        << "    \"status\": \"" << JsonEscape(data.build.status) << "\",\n"
-        << "    \"compiler\": \"" << JsonEscape(data.build.compiler) << "\",\n"
-        << "    \"compile_common\": \"" << JsonEscape(data.build.compile_common) << "\",\n"
-        << "    \"binary\": \"" << JsonEscape(data.build.binary) << "\",\n"
-        << "    \"log\": \"" << JsonEscape(data.build.log) << "\",\n"
-        << "    \"built_at\": \"" << JsonEscape(data.build.built_at) << "\"\n"
-        << "  }\n"
-        << "}\n";
-
-    return out.good();
-}
 
 bool IsValidPathComponent(const std::string& value)
 {
@@ -108,30 +45,6 @@ void CleanupBinaryArtifacts(const std::filesystem::path& binary_path)
 std::filesystem::path MetadataDatabasePath(const std::filesystem::path& root)
 {
     return root / ".pureccl" / "metadata.db";
-}
-
-AlgorithmVersionMetadata ToMetadata(const ManifestData& manifest)
-{
-    AlgorithmVersionMetadata metadata;
-    metadata.uid = manifest.uid;
-    metadata.algorithm_name = manifest.algorithm;
-    metadata.version = manifest.version;
-    metadata.class_name = manifest.class_name;
-    metadata.status = manifest.status;
-    metadata.source_file = manifest.source_file;
-    metadata.source_path = manifest.source_path;
-    metadata.original_path = manifest.original_path;
-    metadata.source_size = manifest.source_size;
-    metadata.source_sha256 = manifest.source_sha256;
-    metadata.ingested_at = manifest.ingested_at;
-    metadata.created_at = manifest.created_at;
-    metadata.build_status = manifest.build.status;
-    metadata.compiler = manifest.build.compiler;
-    metadata.compile_common = manifest.build.compile_common;
-    metadata.binary_path = manifest.build.binary;
-    metadata.build_log = manifest.build.log;
-    metadata.built_at = manifest.build.built_at;
-    return metadata;
 }
 
 bool ParseManifestVersion(const std::filesystem::path& manifest_path,
@@ -220,8 +133,8 @@ bool OpenMetadataStore(const std::filesystem::path& root,
 
     std::vector<AlgorithmVersionMetadata> manifest_versions;
     CollectManifestVersions(root / "algorithms", manifest_versions);
-    if (!store.SyncVersions(manifest_versions, error)) {
-        error = "failed to sync metadata database: " + error;
+    if (!store.ImportLegacyVersions(manifest_versions, error)) {
+        error = "failed to import legacy metadata: " + error;
         return false;
     }
     return true;
@@ -364,35 +277,27 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     const std::string uid = GenerateUid(used_uids);
     const std::string timestamp = CurrentUtcTimestamp();
 
-    ManifestData manifest;
-    manifest.uid = uid;
-    manifest.algorithm = final_algorithm_name;
-    manifest.class_name = class_name;
-    manifest.version = version;
-    manifest.status = "built";
-    manifest.source_file = source_path.filename().string();
-    manifest.source_path = "source/" + manifest.source_file;
-    manifest.original_path = original_path;
-    manifest.source_size = source_size;
-    manifest.source_sha256 = source_sha256;
-    manifest.ingested_at = timestamp;
-    manifest.created_at = timestamp;
-    manifest.build.status = "built";
-    manifest.build.compiler = "g++";
-    manifest.build.compile_common = compile_common_dir;
-    manifest.build.binary = binary_rel.generic_string();
-    manifest.build.log = (build_rel / "compile.log").generic_string();
-    manifest.build.built_at = timestamp;
+    AlgorithmVersionMetadata metadata;
+    metadata.uid = uid;
+    metadata.algorithm_name = final_algorithm_name;
+    metadata.class_name = class_name;
+    metadata.version = version;
+    metadata.status = "built";
+    metadata.source_file = source_path.filename().string();
+    metadata.source_path = "source/" + metadata.source_file;
+    metadata.original_path = original_path;
+    metadata.source_size = source_size;
+    metadata.source_sha256 = source_sha256;
+    metadata.ingested_at = timestamp;
+    metadata.created_at = timestamp;
+    metadata.build_status = "built";
+    metadata.compiler = "g++";
+    metadata.compile_common = compile_common_dir;
+    metadata.binary_path = binary_rel.generic_string();
+    metadata.build_log = (build_rel / "compile.log").generic_string();
+    metadata.built_at = timestamp;
 
-    const std::filesystem::path manifest_path = version_dir / "manifest.json";
-    if (!WriteManifest(manifest_path, manifest)) {
-        compile_error = "failed to write manifest";
-        std::filesystem::remove_all(version_dir, ec);
-        CleanupBinaryArtifacts(binary_path);
-        return false;
-    }
-
-    if (!store.SaveVersion(ToMetadata(manifest), db_error)) {
+    if (!store.SaveVersion(metadata, db_error)) {
         compile_error = "failed to save metadata to sqlite: " + db_error;
         std::filesystem::remove_all(version_dir, ec);
         CleanupBinaryArtifacts(binary_path);

@@ -142,13 +142,12 @@ upload success: algorithm=ring_all_reduce version=v1 uid=... source=./algorithms
 
 ```text
 algorithms/<algorithm>/vN/source/<source_file>  # 入库源码
-algorithms/<algorithm>/vN/manifest.json         # 版本与构建信息
 .pureccl/metadata.db                            # SQLite 元数据库（算法版本与运行记录）
 build/algorithms/<algorithm>/vN/compile.log     # 编译日志
 bin/algorithms/<algorithm>/vN/runner            # 编译产物
 ```
 
-`.pureccl/metadata.db` 使用 SQLite 管理算法版本元数据和运行记录，启动时会自动从现有 `manifest.json` 同步/导入数据；`manifest.json` 仍保留用于兼容和查看。运行时每次执行结果也会记录到 `runs` 表中。
+`.pureccl/metadata.db` 是唯一元数据源，使用 SQLite 管理算法版本元数据和运行记录；新上传不再生成 `manifest.json`。旧工作区中已经存在的 `manifest.json` 会在启动时自动导入 SQLite。运行时每次执行结果也会记录到 `runs` 表中。
 
 编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。
 
