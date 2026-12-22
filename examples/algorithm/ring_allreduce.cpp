@@ -15,6 +15,11 @@
 //   - 用户算法只实现 Run；
 //   - 所有数据搬运/归约请求必须调用 CCLBase::ExucuteDataTransfer() 提交；
 //   - 最终结果必须调用 CCLBase::OutputFlowCSV() 落盘，禁止自行写文件。
+//
+// 支持算子：
+//   - allreduce     : Reduce-Scatter + AllGather
+//   - reducescatter : 只执行 Reduce-Scatter 阶段（兼容 reduce_scatter 写法）
+//   - allgather     : 只执行 AllGather 阶段（兼容 all_gather 写法）
 
 #include "CCLBase.h"
 
@@ -26,7 +31,12 @@ class RingAllReduce final : public CCLBase {
 public:
     Status Run(const TopoContext& topoContext, const OpTask& task) const override
     {
-        if (task.op != "allreduce") {
+        const bool is_allreduce = task.op == "allreduce";
+        const bool is_reduce_scatter =
+            task.op == "reducescatter" || task.op == "reduce_scatter";
+        const bool is_all_gather =
+            task.op == "allgather" || task.op == "all_gather";
+        if (!is_allreduce && !is_reduce_scatter && !is_all_gather) {
             return Status::kNotSupported;
         }
         const size_t rank_count = task.rankIds.size();
@@ -75,46 +85,73 @@ public:
         const size_t rounds = rank_count - 1;
 
         // 阶段一：Reduce-Scatter，每跳用 kWriteReduce 表示“远端写 + 归约”。
-        for (size_t s = 0; s < rounds; ++s) {
-            for (size_t i = 0; i < rank_count; ++i) {
-                const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
-                const size_t chunk = (i + rank_count - s) % rank_count;
+        if (is_allreduce || is_reduce_scatter) {
+            for (size_t s = 0; s < rounds; ++s) {
+                for (size_t i = 0; i < rank_count; ++i) {
+                    const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
+                    const size_t chunk = (i + rank_count - s) % rank_count;
 
-                Request request;
-                request.type = RequestType::kWriteReduce;
-                request.src_rank = task.rankIds[i];
-                request.dst_rank = task.rankIds[next];
-                request.src_offset = chunk_offset[chunk];
-                request.dst_offset = chunk_offset[chunk];
-                request.data_size = chunk_size[chunk];
-                request.data_type = task.data_type;
-                request.reduce_op = task.reduce_op;
+                    Request request;
+                    request.type = RequestType::kWriteReduce;
+                    request.src_rank = task.rankIds[i];
+                    request.dst_rank = task.rankIds[next];
+                    request.src_offset = chunk_offset[chunk];
+                    request.dst_offset = chunk_offset[chunk];
+                    request.data_size = chunk_size[chunk];
+                    request.data_type = task.data_type;
+                    request.reduce_op = task.reduce_op;
 
-                Status status = ExucuteDataTransfer(topoContext, request);
-                if (status != Status::kOk) {
-                    return status;
+                    Status status = ExucuteDataTransfer(topoContext, request);
+                    if (status != Status::kOk) {
+                        return status;
+                    }
                 }
             }
         }
 
         // 阶段二：AllGather，每跳用 kWrite 表示远端写。
-        for (size_t t = 0; t < rounds; ++t) {
-            for (size_t i = 0; i < rank_count; ++i) {
-                const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
-                const size_t chunk = (i + 1 + rank_count - t) % rank_count;
+        if (is_allreduce) {
+            // Reduce-Scatter 后 rank i 持有 chunk (i+1) % N。
+            for (size_t t = 0; t < rounds; ++t) {
+                for (size_t i = 0; i < rank_count; ++i) {
+                    const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
+                    const size_t chunk = (i + 1 + rank_count - t) % rank_count;
 
-                Request request;
-                request.type = RequestType::kWrite;
-                request.src_rank = task.rankIds[i];
-                request.dst_rank = task.rankIds[next];
-                request.src_offset = chunk_offset[chunk];
-                request.dst_offset = chunk_offset[chunk];
-                request.data_size = chunk_size[chunk];
-                request.data_type = task.data_type;
+                    Request request;
+                    request.type = RequestType::kWrite;
+                    request.src_rank = task.rankIds[i];
+                    request.dst_rank = task.rankIds[next];
+                    request.src_offset = chunk_offset[chunk];
+                    request.dst_offset = chunk_offset[chunk];
+                    request.data_size = chunk_size[chunk];
+                    request.data_type = task.data_type;
 
-                Status status = ExucuteDataTransfer(topoContext, request);
-                if (status != Status::kOk) {
-                    return status;
+                    Status status = ExucuteDataTransfer(topoContext, request);
+                    if (status != Status::kOk) {
+                        return status;
+                    }
+                }
+            }
+        } else if (is_all_gather) {
+            // 独立 AllGather：初始 rank i 只持有自己的 chunk i。
+            for (size_t t = 0; t < rounds; ++t) {
+                for (size_t i = 0; i < rank_count; ++i) {
+                    const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
+                    const size_t chunk = (i + rank_count - t) % rank_count;
+
+                    Request request;
+                    request.type = RequestType::kWrite;
+                    request.src_rank = task.rankIds[i];
+                    request.dst_rank = task.rankIds[next];
+                    request.src_offset = chunk_offset[chunk];
+                    request.dst_offset = chunk_offset[chunk];
+                    request.data_size = chunk_size[chunk];
+                    request.data_type = task.data_type;
+
+                    Status status = ExucuteDataTransfer(topoContext, request);
+                    if (status != Status::kOk) {
+                        return status;
+                    }
                 }
             }
         }

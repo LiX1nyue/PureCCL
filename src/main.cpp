@@ -155,6 +155,12 @@ int main(int argc, char* argv[])
             return 1;
         }
 
+        if (!info.renamed_from.empty()) {
+            std::cerr << "notice: algorithm name '" << info.renamed_from
+                      << "' already exists, renamed to '" << info.algorithm_name
+                      << "'\n";
+        }
+
         std::cout << "upload success:"
                   << " algorithm=" << info.algorithm_name
                   << " version=" << info.version
