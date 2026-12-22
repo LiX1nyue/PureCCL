@@ -25,6 +25,7 @@ struct UploadOptions {
     std::string class_name;
     std::string workspace_root = ".";
     std::string compile_common_dir = "src/compile_common";
+    bool update = false;
 };
 
 bool TakeValue(int argc, char* argv[], int& index, const std::string& arg, std::string& value)
@@ -98,6 +99,8 @@ int main(int argc, char* argv[])
             if (!TakeValue(argc, argv, i, arg, upload_options.compile_common_dir)) {
                 return 2;
             }
+        } else if (arg == "--update" || arg == "-u") {
+            upload_options.update = true;
         } else {
             std::cerr << "unknown argument: " << arg << '\n';
             return 2;
@@ -137,7 +140,8 @@ int main(int argc, char* argv[])
             upload_options.class_name.empty()) {
             std::cerr << "usage: " << argv[0]
                       << " upload -f <source_file> -n <algorithm> -c <class_name>"
-                      << " [-w <workspace_root>] [-p <compile_common_dir>]\n";
+                      << " [-w <workspace_root>] [-p <compile_common_dir>]"
+                      << " [--update]\n";
             return 2;
         }
 
@@ -150,7 +154,8 @@ int main(int argc, char* argv[])
                 upload_options.class_name,
                 upload_options.compile_common_dir,
                 info,
-                compile_error)) {
+                compile_error,
+                upload_options.update)) {
             std::cerr << "upload failed:\n" << compile_error << '\n';
             return 1;
         }

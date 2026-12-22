@@ -30,13 +30,16 @@ public:
     // 先编译指定位置的算法源码：复制到编译区域并生成二进制文件；
     // 编译成功后再将源码移动入库、分配版本/UID 并写入带构建信息的 manifest；
     // 编译失败时不入库，通过 compile_error 返回编译报错（含编译日志内容）。
+    // update 为 true 时，若同名算法已存在则追加新版本（v2、v3...），而非自动重命名；
+    // update 为 false 时保持原有行为，同名时自动追加 (1)、(2)... 后缀。
     bool CompileAndMoveAlgorithmIntoRepository(
         const std::string& source_file,
         const std::string& algorithm_name,
         const std::string& class_name,
         const std::string& compile_common_dir,
         AlgorithmVersionInfo& result,
-        std::string& compile_error) const;
+        std::string& compile_error,
+        bool update = false) const;
 
     // 查询所有已入库算法版本的名字、版本号和 UID。
     bool ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const;

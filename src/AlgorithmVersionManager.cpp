@@ -153,7 +153,8 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     const std::string& class_name,
     const std::string& compile_common_dir,
     AlgorithmVersionInfo& result,
-    std::string& compile_error) const
+    std::string& compile_error,
+    bool update) const
 {
     compile_error.clear();
     if (!IsValidPathComponent(algorithm_name)) {
@@ -178,14 +179,17 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
         return false;
     }
 
-    // 1. 解决算法重名：若目录已存在，自动追加 (1)、(2)... 后缀。
+    // 1. 解决算法重名：update 模式下保留原名以追加版本；
+    //    否则若目录已存在，自动追加 (1)、(2)... 后缀。
     std::string final_algorithm_name = algorithm_name;
-    int name_suffix = 0;
-    while (std::filesystem::exists(algorithms_root / final_algorithm_name, ec)) {
-        ec.clear();
-        ++name_suffix;
-        final_algorithm_name =
-            algorithm_name + "(" + std::to_string(name_suffix) + ")";
+    if (!update) {
+        int name_suffix = 0;
+        while (std::filesystem::exists(algorithms_root / final_algorithm_name, ec)) {
+            ec.clear();
+            ++name_suffix;
+            final_algorithm_name =
+                algorithm_name + "(" + std::to_string(name_suffix) + ")";
+        }
     }
     const std::filesystem::path algorithm_dir = algorithms_root / final_algorithm_name;
 

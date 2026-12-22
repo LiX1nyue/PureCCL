@@ -17,8 +17,6 @@ PureCCL 是一个轻量级的集合通信算法框架。它接收组网拓扑与
   -f examples/algorithm/ring_allreduce.cpp \
   -n ring_all_reduce \
   -c RingAllReduce \
-  -w . \
-  -p src/compile_common
 
 # 3. 运行算法（省略 -v 时默认使用最新版本）
 ./bin/algo_manager run \
