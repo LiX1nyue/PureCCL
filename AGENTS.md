@@ -11,18 +11,20 @@
     src/main.cpp src/AlgorithmVersionManager.cpp src/AlgorithmUtils.cpp \
     src/DockerSandbox.cpp src/SqliteMetadataStore.cpp -lsqlite3 -o bin/algo_manager
   ```
-- 手工验证内层算法二进制（必须只对 `main.cpp` 用 `-include` 和 `-DPURECCL_ALGORITHM_CLASS`，其他框架 `.cpp` 不带这两个参数，与 `DockerSandbox.cpp` 一致）：
+- 手工验证内层算法二进制（必须只对 `main.cpp` 用 `-include`，其他框架 `.cpp` 不带 `-include`，与 `DockerSandbox.cpp` 一致）：
   ```bash
   g++ -std=c++17 -Wall -Wextra -Isrc/compile_common \
     -include examples/algorithm/ring_allreduce.cpp \
-    -DPURECCL_ALGORITHM_CLASS=RingAllReduce \
-    src/compile_common/main.cpp src/compile_common/load_input.cpp \
+    -c src/compile_common/main.cpp -o /tmp/pureccl_ring_main.o
+  g++ -std=c++17 -Wall -Wextra -Isrc/compile_common \
+    /tmp/pureccl_ring_main.o src/compile_common/load_input.cpp \
     src/compile_common/CCLBase.cpp src/compile_common/CCLRunner.cpp \
     -o /tmp/pureccl_ring
   /tmp/pureccl_ring -i examples/input/input1.json -o /tmp/out_dir
   ```
   `examples/algorithm/ring_allreduce.cpp` 是没有 `main` 的示例算法，支持 `allreduce` / `reducescatter` / `allgather`（含 `reduce_scatter`、`all_gather` 别名）。
 - `upload` 同名默认自动改名为 `name(1)`；加 `-u/--update` 则保留原名并追加 `v2`、`v3`（README 尚未记录该参数）。`run` 省略 `-v` 时选最新 `vN`。
+- 上传命令不再接收 `-c`；算法文件须在目标类定义后通过 `PURECCL_REGISTER_ALGORITHM(ClassName);` 注册唯一入口。
 
 ## 目录与产物
 

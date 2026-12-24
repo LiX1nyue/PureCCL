@@ -7,6 +7,10 @@
 
 #include "CCLTypes.h"
 
+// 在全局作用域注册唯一的 runner 入口；重复注册会重定义同一个类型。
+#define PURECCL_REGISTER_ALGORITHM(AlgorithmClass) \
+    struct PureCCLAlgorithmRegistration { using Type = AlgorithmClass; }
+
 class CCLRunner;
 
 // 返回数据类型对应的元素字节数；未知类型返回 0。

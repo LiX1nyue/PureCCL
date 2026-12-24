@@ -92,7 +92,6 @@ bool CompileSourceToBinary(
     const std::filesystem::path& source_file,
     const std::filesystem::path& build_dir,
     const std::filesystem::path& compile_common_dir,
-    const std::string& class_name,
     const std::filesystem::path& log_path,
     const std::filesystem::path& binary_output)
 {
@@ -141,7 +140,6 @@ bool CompileSourceToBinary(
         script << "set -e\n"
                << "g++ -std=c++17 -I/compile_common -include "
                << ShellQuote(container_source)
-               << " " << ShellQuote("-DPURECCL_ALGORITHM_CLASS=" + class_name)
                << " -c /compile_common/main.cpp -o /build/obj/main.o\n"
                << "g++ -std=c++17 -I/compile_common -c /compile_common/CCLBase.cpp"
                << " -o /build/obj/CCLBase.o\n"

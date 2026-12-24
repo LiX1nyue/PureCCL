@@ -62,3 +62,5 @@ public:
         return OutputFlowCSV() == 0 ? Status::kOk : Status::kError;
     }
 };
+
+PURECCL_REGISTER_ALGORITHM(DirectAllGather);

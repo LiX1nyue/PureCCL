@@ -3,8 +3,7 @@
 // 一次运行读取完整输入，顺序处理 taskList 中的全部 ops，
 // 并在 -o 指定的输出目录下为每个 op 生成独立的 flows CSV。
 //
-// 编译该入口时必须通过编译参数固定算法类型，并让该类定义可见：
-//   -DPURECCL_ALGORITHM_CLASS=<算法类名> [-include <用户算法源码>]
+// 用户源码通过 PURECCL_REGISTER_ALGORITHM(ClassName) 声明 runner 入口类。
 
 #include <cctype>
 #include <exception>
@@ -19,10 +18,6 @@
 
 #include "CCLRunner.h"
 #include "load_input.h"
-
-#ifndef PURECCL_ALGORITHM_CLASS
-#error "PURECCL_ALGORITHM_CLASS must be defined when compiling the algorithm binary"
-#endif
 
 namespace {
 
@@ -110,7 +105,7 @@ int main(int argc, char* argv[])
         const std::string csv_path = MakeOpCsvPath(output_dir, i, task);
 
         // 每个 op 使用新的算法实例，隔离流矩阵和 flow_id 状态。
-        auto algorithm = std::make_unique<PURECCL_ALGORITHM_CLASS>();
+        auto algorithm = std::make_unique<PureCCLAlgorithmRegistration::Type>();
         CCLRunner runner(csv_path);
         Status status = runner.RunAlgorithm(*algorithm, topoContext, task);
         if (status != Status::kOk) {

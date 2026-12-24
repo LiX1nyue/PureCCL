@@ -15,8 +15,7 @@ PureCCL 是一个轻量级的集合通信算法框架。它接收组网拓扑与
 # 2. 上传并编译示例算法 RingAllReduce
 ./bin/algo_manager upload \
   -f examples/algorithm/ring_allreduce.cpp \
-  -n ring_all_reduce \
-  -c RingAllReduce \
+  -n ring_all_reduce
 
 # 3. 运行算法（省略 -v 时默认使用最新版本）
 ./bin/algo_manager run \
@@ -117,7 +116,6 @@ g++ -std=c++17 -Wall -Wextra \
 ./bin/algo_manager upload \
   -f examples/algorithm/ring_allreduce.cpp \
   -n ring_all_reduce \
-  -c RingAllReduce \
   -w . \
   -p src/compile_common
 ```
@@ -126,9 +124,10 @@ g++ -std=c++17 -Wall -Wextra \
 
 - `-f/--file/--source`：用户算法源码文件路径；
 - `-n/--name/--algorithm`：算法名称；
-- `-c/--class`：算法 C++ 类名，例如 `RingAllReduce`；
 - `-w/--workspace`：工作区根目录，默认 `.`；
 - `-p/--compile-common/--compile-common-dir`：公共编译目录，默认 `src/compile_common`。
+
+算法源码必须在文件末尾的全局作用域声明唯一入口，例如 `PURECCL_REGISTER_ALGORITHM(RingAllReduce);`。已有源码如果还没有这行，重新上传前需补上。未注册或重复注册会导致编译失败。
 
 成功时会输出类似信息并返回 `0`：
 

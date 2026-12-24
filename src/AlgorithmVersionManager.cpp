@@ -150,7 +150,6 @@ AlgorithmVersionManager::AlgorithmVersionManager(std::string workspace_root)
 bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     const std::string& source_file,
     const std::string& algorithm_name,
-    const std::string& class_name,
     const std::string& compile_common_dir,
     AlgorithmVersionInfo& result,
     std::string& compile_error,
@@ -159,10 +158,6 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     compile_error.clear();
     if (!IsValidPathComponent(algorithm_name)) {
         compile_error = "invalid algorithm name";
-        return false;
-    }
-    if (class_name.empty()) {
-        compile_error = "class name is empty";
         return false;
     }
     if (!std::filesystem::exists(source_file)) {
@@ -220,7 +215,6 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     if (!docker_sandbox::CompileSourceToBinary(source_file,
                                                build_dir,
                                                compile_common_dir,
-                                               class_name,
                                                log_path,
                                                binary_path)) {
         compile_error = ReadTextFile(log_path);
@@ -284,7 +278,8 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     AlgorithmVersionMetadata metadata;
     metadata.uid = uid;
     metadata.algorithm_name = final_algorithm_name;
-    metadata.class_name = class_name;
+    // 保留旧元数据字段；具体类名由各版本的源码声明。
+    metadata.class_name = "PureCCLAlgorithmRegistration::Type";
     metadata.version = version;
     metadata.status = "built";
     metadata.source_file = source_path.filename().string();

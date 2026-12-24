@@ -17,7 +17,6 @@ bool CompileSourceToBinary(
     const std::filesystem::path& source_file,
     const std::filesystem::path& build_dir,
     const std::filesystem::path& compile_common_dir,
-    const std::string& class_name,
     const std::filesystem::path& log_path,
     const std::filesystem::path& binary_output);
 

@@ -22,7 +22,6 @@ struct RunOptions {
 struct UploadOptions {
     std::string source_file;
     std::string algorithm_name;
-    std::string class_name;
     std::string workspace_root = ".";
     std::string compile_common_dir = "src/compile_common";
     bool update = false;
@@ -85,10 +84,6 @@ int main(int argc, char* argv[])
             if (!TakeValue(argc, argv, i, arg, upload_options.source_file)) {
                 return 2;
             }
-        } else if (arg == "-c" || arg == "--class") {
-            if (!TakeValue(argc, argv, i, arg, upload_options.class_name)) {
-                return 2;
-            }
         } else if (arg == "-w" || arg == "--workspace") {
             if (!TakeValue(argc, argv, i, arg, run_options.workspace_root)) {
                 return 2;
@@ -135,11 +130,9 @@ int main(int argc, char* argv[])
     }
 
     if (mode == "upload") {
-        if (upload_options.source_file.empty() ||
-            upload_options.algorithm_name.empty() ||
-            upload_options.class_name.empty()) {
+        if (upload_options.source_file.empty() || upload_options.algorithm_name.empty()) {
             std::cerr << "usage: " << argv[0]
-                      << " upload -f <source_file> -n <algorithm> -c <class_name>"
+                      << " upload -f <source_file> -n <algorithm>"
                       << " [-w <workspace_root>] [-p <compile_common_dir>]"
                       << " [--update]\n";
             return 2;
@@ -151,7 +144,6 @@ int main(int argc, char* argv[])
         if (!manager.CompileAndMoveAlgorithmIntoRepository(
                 upload_options.source_file,
                 upload_options.algorithm_name,
-                upload_options.class_name,
                 upload_options.compile_common_dir,
                 info,
                 compile_error,

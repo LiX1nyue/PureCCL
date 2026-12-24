@@ -7,7 +7,8 @@
 ## 算法文件
 
 - 提交一个 C++17 `.cpp` 文件，包含 `#include "CCLBase.h"`。该头文件已包含 `CCLTypes.h`；不要复制附录中的类型定义，也不要定义 `main()`。
-- 算法类公开继承 `CCLBase`，可默认构造，类名与上传参数 `-c` 一致。只需实现 `Status Run(const TopoContext& topoContext, const OpTask& task) const override`。每次调用处理一个 op，各 op 使用独立实例。
+- 算法类公开继承 `CCLBase`，可默认构造。只需实现 `Status Run(const TopoContext& topoContext, const OpTask& task) const override`。每次调用处理一个 op，各 op 使用独立实例。
+- 在算法文件末尾的全局作用域写 `PURECCL_REGISTER_ALGORITHM(ClassName);`。如果类定义在命名空间里，使用 `命名空间::类名`。每个文件仅注册一次；未注册或重复注册都会导致编译失败。上传命令不传 C++ 类名。
 - 遇到未支持的 `task.op`，先调用 `ReportError(message)` 说明算法名和请求的算子名，再返回 `Status::kNotSupported`。不要在此分支直接 `return ReportError(message)`，因为它返回的是 `Status::kError`。对支持的算子，按算法定义检查 rank 数量、数据切分和拓扑等前提，再按阶段、轮次提交请求。
 - 用 `Copy(task, src_rank, dst_rank, src_offset, dst_offset, data_size)` 覆盖目的区间；用同参数的 `Reduce` 将源区间归约到目的区间。二者取当前 `Run` 的 `task.data_type`，只有 `Reduce` 使用 `task.reduce_op`。偏移和长度均以字节计。同 rank 自动用本地操作，跨 rank 用远端写。显式远端读或同步等仍用 `ExucuteDataTransfer(request)`。
 - 三种接口均返回请求状态；若不是 `Status::kOk`，立即返回该状态。所有请求成功后执行 `return OutputFlowCSV() == 0 ? Status::kOk : Status::kError;`。不自行构造流矩阵或写 CSV。
@@ -44,6 +45,12 @@ public:
     virtual int OutputFlowCSV() const;
     Status ReportError(const std::string& message) const;
 };
+```
+
+注册示例（`MyAlgorithm` 需实现上面的 `Run`）：
+
+```cpp
+PURECCL_REGISTER_ALGORITHM(MyAlgorithm);
 ```
 
 ## 附录 B：`CCLTypes.h` 公开类型
