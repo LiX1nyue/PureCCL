@@ -1,6 +1,7 @@
-// Ring AllReduce 算法示例（单文件，用户算法只需实现 Run）。
+// 算法思路：环形 AllReduce。先沿环逐块归约，使每个 rank 得到一个完整归约块；
+// 再沿同一方向传递这些块，使所有 rank 都得到完整结果。
 //
-// 算法简介：
+// 分块和轮次：
 //   按 task.rankIds 顺序组成逻辑环：rankIds[i] -> rankIds[(i+1)%N]。
 //   每个 rank 的数据按元素边界切成 N 个 chunk（前余数个 chunk 各多 1 个元素）：
 //     1) Reduce-Scatter（N-1 轮）：
@@ -37,6 +38,7 @@ public:
         const bool is_all_gather =
             task.op == "allgather" || task.op == "all_gather";
         if (!is_allreduce && !is_reduce_scatter && !is_all_gather) {
+            ReportError("RingAllReduce does not support op: " + task.op);
             return Status::kNotSupported;
         }
         const size_t rank_count = task.rankIds.size();

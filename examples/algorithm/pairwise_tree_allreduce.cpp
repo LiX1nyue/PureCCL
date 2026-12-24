@@ -1,3 +1,8 @@
+// 算法思路：树形 AllReduce，先向根归约，再沿原路广播。
+// 以 task.rankIds 的列表位置配对，步长依次为 1、2、4……；每对中高位置的 rank
+// 将整个缓冲区归约到低位置的 rank，直到位置 0 持有最终结果。再按相反轮序沿树边
+// 将结果写回所有 rank。本实现要求参与数至少为 2，且是 2 的幂。
+
 #include "CCLBase.h"
 
 #include <cstddef>
@@ -9,6 +14,7 @@ public:
     Status Run(const TopoContext& topoContext, const OpTask& task) const override
     {
         if (task.op != "allreduce") {
+            ReportError("PairwiseTreeAllReduce does not support op: " + task.op);
             return Status::kNotSupported;
         }
 

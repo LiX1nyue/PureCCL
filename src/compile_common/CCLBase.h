@@ -28,6 +28,10 @@ public:
     // 成功返回 0，失败返回 -1。
     virtual int OutputFlowCSV() const;
 
+    // 将算法错误打印到 stderr，并写入与 CSV 同名的 .log 文件；始终返回 kError。
+    // 例如 op_002_allreduce.csv 对应 op_002_allreduce.log。
+    Status ReportError(const std::string& message) const;
+
     // 算法整体执行入口，用户算法只需实现本函数（例如编排 ring allreduce）。
     // 要求：算法所需的数据搬运/归约必须通过 ExucuteDataTransfer() 提交，
     // 最终流矩阵必须通过 OutputFlowCSV() 落盘；禁止自行构造 FlowMatrix 或直接写文件。

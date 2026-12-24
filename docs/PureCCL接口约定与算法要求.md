@@ -8,8 +8,9 @@
 
 - 提交一个 C++17 `.cpp` 文件，包含 `#include "CCLBase.h"`。该头文件已包含 `CCLTypes.h`；不要复制附录中的类型定义，也不要定义 `main()`。
 - 算法类公开继承 `CCLBase`，可默认构造，类名与上传参数 `-c` 一致。只需实现 `Status Run(const TopoContext& topoContext, const OpTask& task) const override`。每次调用处理一个 op，各 op 使用独立实例。
-- 对未支持的 `task.op` 返回 `Status::kNotSupported`。按算法定义检查 rank 数量、数据切分和拓扑等前提，再按阶段、轮次提交请求。
+- 遇到未支持的 `task.op`，先调用 `ReportError(message)` 说明算法名和请求的算子名，再返回 `Status::kNotSupported`。不要在此分支直接 `return ReportError(message)`，因为它返回的是 `Status::kError`。对支持的算子，按算法定义检查 rank 数量、数据切分和拓扑等前提，再按阶段、轮次提交请求。
 - 每个请求通过 `ExucuteDataTransfer(topoContext, request)` 提交；若结果不是 `Status::kOk`，立即返回该状态。所有请求成功后执行 `return OutputFlowCSV() == 0 ? Status::kOk : Status::kError;`。不自行构造流矩阵或写 CSV。
+- 算法发现输入或自身前提错误时可调用 `ReportError(message)`：框架将消息打印到 stderr，并在该 op 的 CSV 同目录写入同 basename 的 `.log`。
 
 ## 请求约定
 
@@ -37,6 +38,7 @@ public:
     virtual Status ExucuteDataTransfer(const TopoContext& topoContext,
                                        const Request& request) const;
     virtual int OutputFlowCSV() const;
+    Status ReportError(const std::string& message) const;
     const FlowMatrix& GetFlowMatrix() const;
 };
 ```
