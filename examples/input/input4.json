@@ -1,0 +1,17 @@
+{
+  "job_name": "mixed-ops-overlapping-groups",
+  "on_error": "continue",
+  "cluster": {
+    "name": "two-ocs-domains",
+    "spd_num": 1, "ocsd_num": 2, "pod_num": 2, "server_num": 2,
+    "server_list": [
+      {"spd_id": 0, "ocsd_id": 2, "pod_id": 4, "serId": [0], "rankIds": [0, 1, 2, 3]},
+      {"spd_id": 0, "ocsd_id": 5, "pod_id": 7, "serId": [0], "rankIds": [4, 5, 6, 7]}
+    ]
+  },
+  "ops": [
+    {"op": "reducescatter", "data_size": 256, "data_type": "int32", "reduce_op": "min", "rankIds": [0, 4, 1, 5]},
+    {"op": "allgather", "data_size": 128, "data_type": "uint8", "reduce_op": "sum", "rankIds": [0, 4, 2, 6]},
+    {"op": "allreduce", "data_size": 512, "data_type": "fp32", "reduce_op": "sum", "rankIds": [3, 7]}
+  ]
+}

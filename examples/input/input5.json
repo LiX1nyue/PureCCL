@@ -1,0 +1,17 @@
+{
+  "job_name": "cross-spd-reused-local-ids",
+  "on_error": "continue",
+  "cluster": {
+    "name": "two-spds-local-id-reuse",
+    "spd_num": 2, "ocsd_num": 2, "pod_num": 4, "server_num": 4,
+    "server_list": [
+      {"spd_id": 1, "ocsd_id": 0, "pod_id": 0, "serId": [0], "rankIds": [0, 1, 2, 3]},
+      {"spd_id": 1, "ocsd_id": 0, "pod_id": 1, "serId": [0], "rankIds": [4, 5, 6, 7]},
+      {"spd_id": 3, "ocsd_id": 0, "pod_id": 0, "serId": [0], "rankIds": [8, 9, 10, 11]},
+      {"spd_id": 3, "ocsd_id": 0, "pod_id": 1, "serId": [0], "rankIds": [12, 13, 14, 15]}
+    ]
+  },
+  "ops": [
+    {"op": "allreduce", "data_size": 4096, "data_type": "int64", "reduce_op": "prod", "rankIds": [0, 8, 4, 12, 1, 9, 5, 13]}
+  ]
+}

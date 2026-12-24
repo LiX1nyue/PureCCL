@@ -1,0 +1,16 @@
+{
+  "job_name": "sparse-ranks-uneven-chunks",
+  "on_error": "continue",
+  "cluster": {
+    "name": "three-pods-sparse-ids",
+    "spd_num": 1, "ocsd_num": 1, "pod_num": 3, "server_num": 3,
+    "server_list": [
+      {"spd_id": 2, "ocsd_id": 5, "pod_id": 1, "serId": [0], "rankIds": [100, 103]},
+      {"spd_id": 2, "ocsd_id": 5, "pod_id": 4, "serId": [0], "rankIds": [210, 213]},
+      {"spd_id": 2, "ocsd_id": 5, "pod_id": 9, "serId": [0], "rankIds": [320, 323]}
+    ]
+  },
+  "ops": [
+    {"op": "allreduce", "data_size": 20, "data_type": "fp16", "reduce_op": "max", "rankIds": [323, 103, 213]}
+  ]
+}

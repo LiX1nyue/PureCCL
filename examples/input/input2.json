@@ -1,0 +1,15 @@
+{
+  "job_name": "two-rank-baseline",
+  "on_error": "continue",
+  "cluster": {
+    "name": "two-pods-two-ranks",
+    "spd_num": 1, "ocsd_num": 1, "pod_num": 2, "server_num": 2,
+    "server_list": [
+      {"spd_id": 0, "ocsd_id": 0, "pod_id": 0, "serId": [0], "rankIds": [0]},
+      {"spd_id": 0, "ocsd_id": 0, "pod_id": 1, "serId": [0], "rankIds": [1]}
+    ]
+  },
+  "ops": [
+    {"op": "allreduce", "data_size": 8, "data_type": "int32", "reduce_op": "sum", "rankIds": [0, 1]}
+  ]
+}
