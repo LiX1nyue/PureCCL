@@ -1,6 +1,8 @@
 #include "CCLBase.h"
 
+#include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -252,4 +254,36 @@ int CCLBase::OutputFlowCSV() const
         return -1;
     }
     return 0;
+}
+
+Status CCLBase::ReportError(const std::string& message) const
+{
+    const std::string error_message =
+        message.empty() ? "algorithm reported an unspecified error" : message;
+    std::cerr << "PureCCL algorithm error: " << error_message << '\n';
+
+    if (output_path_.empty()) {
+        std::cerr << "PureCCL algorithm error: output path is unavailable; "
+                     "failed to write error log\n";
+        return Status::kError;
+    }
+
+    std::error_code ec;
+    std::filesystem::remove(output_path_, ec);
+
+    std::filesystem::path log_path(output_path_);
+    log_path.replace_extension(".log");
+    std::ofstream log(log_path, std::ios::out | std::ios::trunc);
+    if (!log.is_open()) {
+        std::cerr << "PureCCL algorithm error: failed to write error log: "
+                  << log_path.string() << '\n';
+        return Status::kError;
+    }
+
+    log << "PureCCL algorithm error\n" << error_message << '\n';
+    if (!log.good()) {
+        std::cerr << "PureCCL algorithm error: failed to write error log: "
+                  << log_path.string() << '\n';
+    }
+    return Status::kError;
 }
