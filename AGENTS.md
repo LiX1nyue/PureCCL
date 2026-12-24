@@ -4,12 +4,13 @@
 
 ## 构建与验证
 
-- 官方构建：在本目录执行 `./docker/build.sh`。它构建 `pureccl-compile:ubuntu24.04`、`pureccl-run:ubuntu24.04` 并在容器内编译 `bin/algo_manager`。`upload`/`run` 始终调用 Docker 沙箱，未构建镜像会失败；镜像名可用 `PURECCL_COMPILE_IMAGE` / `PURECCL_RUN_IMAGE` 覆盖。
+- 官方构建：在本目录执行 `./docker/build.sh`。它构建 `pureccl-compile:ubuntu24.04`、`pureccl-run:ubuntu24.04` 并在容器内编译 `.pureccl/bin/algo_manager`。`upload`/`run` 始终调用 Docker 沙箱，未构建镜像会失败；镜像名可用 `PURECCL_COMPILE_IMAGE` / `PURECCL_RUN_IMAGE` 覆盖。
 - 宿主机可直接编译管理器（但 `upload`/`run` 仍需要 Docker 镜像）：
   ```bash
+  mkdir -p .pureccl/bin
   g++ -std=c++17 -Wall -Wextra \
     src/main.cpp src/AlgorithmVersionManager.cpp src/AlgorithmUtils.cpp \
-    src/DockerSandbox.cpp src/SqliteMetadataStore.cpp -lsqlite3 -o bin/algo_manager
+    src/DockerSandbox.cpp src/SqliteMetadataStore.cpp -lsqlite3 -o .pureccl/bin/algo_manager
   ```
 - 手工验证内层算法二进制（必须只对 `main.cpp` 用 `-include`，其他框架 `.cpp` 不带 `-include`，与 `DockerSandbox.cpp` 一致）：
   ```bash
@@ -30,7 +31,7 @@
 
 - `src/`：算法版本管理器（`main.cpp`、`AlgorithmVersionManager.*`、`SqliteMetadataStore.*`、`DockerSandbox.*`、`AlgorithmUtils.*`）。
 - `src/compile_common/`：框架编译单元（`CCLTypes.h`、`CCLBase.*`、`CCLRunner.*`、`load_input.*`、内层 `main.cpp`）。注意目录在 `src/` 下，不是仓库根的 `compile_common/`。
-- 产物相对 `-w/--workspace`（默认 `.`）：`.pureccl/metadata.db` 是唯一元数据源（旧 `manifest.json` 会导入，不再写出）；源码在 `algorithms/<name>/vN/source/`，日志在 `build/algorithms/<name>/vN/compile.log` 与 `<output_dir>/run.log`，二进制在 `bin/algorithms/<name>/vN/runner`。
+- 管理器构建在项目的 `.pureccl/bin/algo_manager`。算法产物相对 `-w/--workspace`（默认 `.`）：源码副本在 `.pureccl/algorithms/<name>/vN/source/`，元数据在 `.pureccl/metadata.db`，编译缓存和日志在 `.pureccl/build/algorithms/<name>/vN/`，runner 在 `.pureccl/bin/algorithms/<name>/vN/runner`。运行输出由 `-o` 指定。
 
 ## 算法 API 与易错点
 

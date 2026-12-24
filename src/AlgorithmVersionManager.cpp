@@ -25,6 +25,8 @@ using algorithm_utils::ReadTextFile;
 
 namespace {
 
+constexpr char kWorkArea[] = ".pureccl";
+
 bool IsValidPathComponent(const std::string& value)
 {
     if (value.empty() || value == "." || value == "..") {
@@ -44,7 +46,7 @@ void CleanupBinaryArtifacts(const std::filesystem::path& binary_path)
 
 std::filesystem::path MetadataDatabasePath(const std::filesystem::path& root)
 {
-    return root / ".pureccl" / "metadata.db";
+    return root / kWorkArea / "metadata.db";
 }
 
 bool ParseManifestVersion(const std::filesystem::path& manifest_path,
@@ -132,7 +134,7 @@ bool OpenMetadataStore(const std::filesystem::path& root,
     }
 
     std::vector<AlgorithmVersionMetadata> manifest_versions;
-    CollectManifestVersions(root / "algorithms", manifest_versions);
+    CollectManifestVersions(root / kWorkArea / "algorithms", manifest_versions);
     if (!store.ImportLegacyVersions(manifest_versions, error)) {
         error = "failed to import legacy metadata: " + error;
         return false;
@@ -166,7 +168,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     }
 
     const std::filesystem::path root(workspace_root_);
-    const std::filesystem::path algorithms_root = root / "algorithms";
+    const std::filesystem::path algorithms_root = root / kWorkArea / "algorithms";
     std::error_code ec;
 
     SqliteMetadataStore store(MetadataDatabasePath(root));
@@ -205,10 +207,12 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
 
     // 3. 先复制源码到编译区域并编译生成二进制；失败时直接返回编译报错，不入库。
     const std::filesystem::path build_rel =
-        std::filesystem::path("build") / "algorithms" / final_algorithm_name / version;
+        std::filesystem::path(kWorkArea) / "build" / "algorithms" /
+        final_algorithm_name / version;
     const std::filesystem::path build_dir = root / build_rel;
     const std::filesystem::path binary_rel =
-        std::filesystem::path("bin") / "algorithms" / final_algorithm_name / version / "runner";
+        std::filesystem::path(kWorkArea) / "bin" / "algorithms" /
+        final_algorithm_name / version / "runner";
     const std::filesystem::path binary_path = root / binary_rel;
 
     const std::filesystem::path log_path = build_dir / "compile.log";
@@ -373,15 +377,16 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
-    // 限制元数据中的二进制只能位于 workspace/bin/algorithms 下。
+    // 限制元数据中的二进制只能位于 workspace/.pureccl/bin/algorithms 下。
     const std::filesystem::path abs_bin_root =
-        AbsolutePath(root / "bin" / "algorithms");
+        AbsolutePath(root / kWorkArea / "bin" / "algorithms");
     const std::filesystem::path abs_runner = AbsolutePath(runner_path);
     const std::filesystem::path rel_runner =
         std::filesystem::relative(abs_runner, abs_bin_root, ec);
     if (ec || rel_runner.empty() || rel_runner.is_absolute() ||
         rel_runner.native().rfind("..", 0) == 0) {
-        error = "algorithm binary path escapes bin/algorithms: " + runner_path.string();
+        error = "algorithm binary path escapes .pureccl/bin/algorithms: " +
+                runner_path.string();
         return false;
     }
 

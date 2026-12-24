@@ -24,7 +24,7 @@ class AlgorithmVersionManager {
 public:
     // workspace_root 为仓库根目录，默认使用当前目录。
     // 入库目录结构：
-    //   algorithms/<algorithm>/<version>/source/<source_file_name>
+    //   .pureccl/algorithms/<algorithm>/<version>/source/<source_file_name>
     explicit AlgorithmVersionManager(std::string workspace_root = ".");
 
     // 先编译指定位置的算法源码：复制到编译区域并生成二进制文件；

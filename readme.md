@@ -13,12 +13,12 @@ PureCCL 是一个轻量级的集合通信算法框架。它接收组网拓扑与
 ./docker/build.sh
 
 # 2. 上传并编译示例算法 RingAllReduce
-./bin/algo_manager upload \
+./.pureccl/bin/algo_manager upload \
   -f examples/algorithm/ring_allreduce.cpp \
   -n ring_all_reduce
 
 # 3. 运行算法（省略 -v 时默认使用最新版本）
-./bin/algo_manager run \
+./.pureccl/bin/algo_manager run \
   -i examples/input/input1.json \
   -o output/ring_run \
   -n ring_all_reduce
@@ -56,7 +56,7 @@ ls output/ring_run/
 2. 在编译容器中编译宿主机使用的版本管理器：
 
 ```text
-bin/algo_manager
+.pureccl/bin/algo_manager
 ```
 
 镜像名可以通过环境变量覆盖：
@@ -100,6 +100,7 @@ PURECCL_RUN_IMAGE=my-run:latest \
 也可以直接在宿主机编译（需要本机有 g++、Boost、SQLite3 开发库，且 Docker 中已存在上述两个镜像）：
 
 ```bash
+mkdir -p .pureccl/bin
 g++ -std=c++17 -Wall -Wextra \
   src/main.cpp \
   src/AlgorithmVersionManager.cpp \
@@ -107,13 +108,13 @@ g++ -std=c++17 -Wall -Wextra \
   src/DockerSandbox.cpp \
   src/SqliteMetadataStore.cpp \
   -lsqlite3 \
-  -o bin/algo_manager
+  -o .pureccl/bin/algo_manager
 ```
 
 ### 2. 上传算法
 
 ```bash
-./bin/algo_manager upload \
+./.pureccl/bin/algo_manager upload \
   -f examples/algorithm/ring_allreduce.cpp \
   -n ring_all_reduce \
   -w . \
@@ -132,19 +133,19 @@ g++ -std=c++17 -Wall -Wextra \
 成功时会输出类似信息并返回 `0`：
 
 ```text
-upload success: algorithm=ring_all_reduce version=v1 uid=... source=./algorithms/ring_all_reduce/v1/source/ring_allreduce.cpp
+upload success: algorithm=ring_all_reduce version=v1 uid=... source=.pureccl/algorithms/ring_all_reduce/v1/source/ring_allreduce.cpp
 ```
 
-生成的主要文件：
+算法产物集中在 `-w/--workspace` 指定的工作区（默认当前目录）的 `.pureccl/` 下。管理器本身由构建脚本生成到项目的 `.pureccl/bin/`，运行结果仍写入 `-o` 指定的目录。
 
 ```text
-algorithms/<algorithm>/vN/source/<source_file>  # 入库源码
-.pureccl/metadata.db                            # SQLite 元数据库（算法版本与运行记录）
-build/algorithms/<algorithm>/vN/compile.log     # 编译日志
-bin/algorithms/<algorithm>/vN/runner            # 编译产物
+.pureccl/algorithms/<algorithm>/vN/source/<source_file>  # 入库源码
+.pureccl/metadata.db                                    # SQLite 元数据库（算法版本与运行记录）
+.pureccl/build/algorithms/<algorithm>/vN/compile.log    # 编译日志与编译缓存
+.pureccl/bin/algorithms/<algorithm>/vN/runner           # 编译产物
 ```
 
-`.pureccl/metadata.db` 是唯一元数据源，使用 SQLite 管理算法版本元数据和运行记录；新上传不再生成 `manifest.json`。旧工作区中已经存在的 `manifest.json` 会在启动时自动导入 SQLite。运行时每次执行结果也会记录到 `runs` 表中。
+`.pureccl/metadata.db` 管理算法版本元数据和运行记录。`.pureccl/algorithms/` 下已有的 `manifest.json` 会导入数据库；旧布局中位于工作区根目录的算法产物不自动迁移，可重新上传源码。运行记录写入 `runs` 表。
 
 编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。
 
@@ -160,14 +161,14 @@ notice: algorithm name 'ring_all_reduce' already exists, renamed to 'ring_all_re
 
 ```bash
 # 指定版本运行
-./bin/algo_manager run \
+./.pureccl/bin/algo_manager run \
   -i examples/input/input1.json \
   -o output/ring_run \
   -n ring_all_reduce \
   -v v1
 
 # 不指定版本时默认使用最新版本
-./bin/algo_manager run \
+./.pureccl/bin/algo_manager run \
   -i examples/input/input1.json \
   -o output/ring_run_latest \
   -n ring_all_reduce

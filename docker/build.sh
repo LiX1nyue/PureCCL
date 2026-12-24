@@ -8,7 +8,7 @@ RUN_IMAGE="${PURECCL_RUN_IMAGE:-pureccl-run:ubuntu24.04}"
 docker build -t "$COMPILE_IMAGE" -f "$ROOT/docker/Dockerfile.compile" "$ROOT/docker"
 docker build -t "$RUN_IMAGE" -f "$ROOT/docker/Dockerfile.run" "$ROOT/docker"
 
-mkdir -p "$ROOT/bin"
+mkdir -p "$ROOT/.pureccl/bin"
 docker run --rm \
     --network none \
     --cap-drop ALL \
@@ -30,4 +30,4 @@ docker run --rm \
         src/DockerSandbox.cpp \
         src/SqliteMetadataStore.cpp \
         -lsqlite3 \
-        -o bin/algo_manager
+        -o .pureccl/bin/algo_manager
