@@ -7,11 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <unordered_set>
 
 class RecursiveDoublingAllReduce final : public CCLBase {
 public:
-    Status Run(const TopoContext& topoContext, const OpTask& task) const override
+    Status Run(const TopoContext&, const OpTask& task) const override
     {
         if (task.op != "allreduce") {
             ReportError("RecursiveDoublingAllReduce does not support op: " + task.op);
@@ -36,28 +35,6 @@ public:
             return ReportError("unsupported reduction: " + task.reduce_op);
         }
 
-        std::unordered_set<std::uint32_t> seen;
-        for (const auto rank : ranks) {
-            if (!seen.insert(rank).second) {
-                return ReportError("duplicate participant rank: " + std::to_string(rank));
-            }
-            RankCoordinate coordinate{};
-            if (!topoContext.GetRankCoordinate(rank, coordinate)) {
-                return ReportError("participant rank missing from topology: " + std::to_string(rank));
-            }
-        }
-
-        Request reduce{};
-        reduce.type = RequestType::kWriteReduce;
-        reduce.data_size = task.data_size;
-        reduce.data_type = task.data_type;
-        reduce.reduce_op = task.reduce_op;
-
-        Request copy{};
-        copy.type = RequestType::kWrite;
-        copy.data_size = task.data_size;
-        copy.data_type = task.data_type;
-
         for (std::size_t mask = 1; mask < count; mask <<= 1) {
             for (std::size_t index = 0; index < count; ++index) {
                 const std::size_t partner = index ^ mask;
@@ -66,16 +43,12 @@ public:
                 }
 
                 // 每对只归约一次，再把合并结果写回，使两端都持有完整结果。
-                reduce.src_rank = ranks[index];
-                reduce.dst_rank = ranks[partner];
-                Status status = ExucuteDataTransfer(topoContext, reduce);
+                Status status = Reduce(task, ranks[index], ranks[partner], 0, 0, task.data_size);
                 if (status != Status::kOk) {
                     return status;
                 }
 
-                copy.src_rank = ranks[partner];
-                copy.dst_rank = ranks[index];
-                status = ExucuteDataTransfer(topoContext, copy);
+                status = Copy(task, ranks[partner], ranks[index], 0, 0, task.data_size);
                 if (status != Status::kOk) {
                     return status;
                 }

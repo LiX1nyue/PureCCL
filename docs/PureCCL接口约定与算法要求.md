@@ -9,14 +9,15 @@
 - 提交一个 C++17 `.cpp` 文件，包含 `#include "CCLBase.h"`。该头文件已包含 `CCLTypes.h`；不要复制附录中的类型定义，也不要定义 `main()`。
 - 算法类公开继承 `CCLBase`，可默认构造，类名与上传参数 `-c` 一致。只需实现 `Status Run(const TopoContext& topoContext, const OpTask& task) const override`。每次调用处理一个 op，各 op 使用独立实例。
 - 遇到未支持的 `task.op`，先调用 `ReportError(message)` 说明算法名和请求的算子名，再返回 `Status::kNotSupported`。不要在此分支直接 `return ReportError(message)`，因为它返回的是 `Status::kError`。对支持的算子，按算法定义检查 rank 数量、数据切分和拓扑等前提，再按阶段、轮次提交请求。
-- 每个请求通过 `ExucuteDataTransfer(topoContext, request)` 提交；若结果不是 `Status::kOk`，立即返回该状态。所有请求成功后执行 `return OutputFlowCSV() == 0 ? Status::kOk : Status::kError;`。不自行构造流矩阵或写 CSV。
+- 用 `Copy(task, src_rank, dst_rank, src_offset, dst_offset, data_size)` 覆盖目的区间；用同参数的 `Reduce` 将源区间归约到目的区间。二者取当前 `Run` 的 `task.data_type`，只有 `Reduce` 使用 `task.reduce_op`。偏移和长度均以字节计。同 rank 自动用本地操作，跨 rank 用远端写。显式远端读或同步等仍用 `ExucuteDataTransfer(request)`。
+- 三种接口均返回请求状态；若不是 `Status::kOk`，立即返回该状态。所有请求成功后执行 `return OutputFlowCSV() == 0 ? Status::kOk : Status::kError;`。不自行构造流矩阵或写 CSV。
 - 算法发现输入或自身前提错误时可调用 `ReportError(message)`：框架将消息打印到 stderr，并在该 op 的 CSV 同目录写入同 basename 的 `.log`。
 
 ## 请求约定
 
 | 项目 | 算法应遵守的规则 |
 |---|---|
-| rank | 数据请求使用 `task.rankIds` 中的全局 rank，不能把列表下标当作 rank。本地请求要求 `src_rank == dst_rank`。 |
+| rank | 框架在进入 `Run` 前校验任务 rank 唯一且存在于拓扑中。数据请求使用 `task.rankIds` 中的全局 rank，不能把列表下标当作 rank。本地请求要求 `src_rank == dst_rank`。 |
 | 字节范围 | `src_offset`、`dst_offset`、`data_size` 均以字节计。数据请求长度大于零，源、目的区间均须落在 `[0, task.data_size)` 内。 |
 | 元素与归约 | 对有类型的数据按元素边界切分，`GetElementSize(task.data_type)` 返回 0 表示类型未知。归约请求必须指定 `reduce_op`，支持 `sum`、`prod`、`min`、`max`。 |
 | 请求类型 | 显式设置 `request.type`。拷贝、读写生成 `TRANS_MEM`；本地或远端归约生成 `REDUCE`；`kSync` 生成 `SYNC_STREAM`；`kCustom` 不支持。 |
@@ -35,17 +36,19 @@ class CCLBase {
 public:
     virtual ~CCLBase() = default;
     virtual Status Run(const TopoContext& topoContext, const OpTask& task) const = 0;
-    virtual Status ExucuteDataTransfer(const TopoContext& topoContext,
-                                       const Request& request) const;
+    virtual Status ExucuteDataTransfer(const Request& request) const;
+    Status Copy(const OpTask& task, uint32_t src_rank, uint32_t dst_rank,
+                uint64_t src_offset, uint64_t dst_offset, uint64_t data_size) const;
+    Status Reduce(const OpTask& task, uint32_t src_rank, uint32_t dst_rank,
+                  uint64_t src_offset, uint64_t dst_offset, uint64_t data_size) const;
     virtual int OutputFlowCSV() const;
     Status ReportError(const std::string& message) const;
-    const FlowMatrix& GetFlowMatrix() const;
 };
 ```
 
 ## 附录 B：`CCLTypes.h` 公开类型
 
-字段、类型和枚举顺序对应 [CCLTypes.h](../src/compile_common/CCLTypes.h)。`GetRankCoordinate` 仅列出签名；`FlowNode` 和 `FlowMatrix` 供算法只读查看结果。
+字段、类型和枚举顺序对应 [CCLTypes.h](../src/compile_common/CCLTypes.h)。`GetRankCoordinate` 仅列出签名。框架使用 `FlowNode` 和 `FlowMatrix` 记录结果，用户算法通过 `OutputFlowCSV()` 输出结果。
 
 ```cpp
 enum class Status : int32_t {

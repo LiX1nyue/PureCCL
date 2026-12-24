@@ -14,7 +14,7 @@
 //
 // 框架约定：
 //   - 用户算法只实现 Run；
-//   - 所有数据搬运/归约请求必须调用 CCLBase::ExucuteDataTransfer() 提交；
+//   - 用 Copy 搬运分块，用 Reduce 将源分块归约到接收方的同一位置；
 //   - 最终结果必须调用 CCLBase::OutputFlowCSV() 落盘，禁止自行写文件。
 //
 // 支持算子：
@@ -25,12 +25,11 @@
 #include "CCLBase.h"
 
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 class RingAllReduce final : public CCLBase {
 public:
-    Status Run(const TopoContext& topoContext, const OpTask& task) const override
+    Status Run(const TopoContext&, const OpTask& task) const override
     {
         const bool is_allreduce = task.op == "allreduce";
         const bool is_reduce_scatter =
@@ -44,18 +43,6 @@ public:
         const size_t rank_count = task.rankIds.size();
         if (rank_count < 2) {
             return Status::kError;
-        }
-
-        // 校验 rank 都在拓扑中且互不重复。
-        std::unordered_set<uint32_t> seen;
-        for (uint32_t rank : task.rankIds) {
-            if (!seen.insert(rank).second) {
-                return Status::kError;
-            }
-            RankCoordinate coord;
-            if (!topoContext.GetRankCoordinate(rank, coord)) {
-                return Status::kError;
-            }
         }
 
         const uint64_t elem_size = GetElementSize(task.data_type);
@@ -93,17 +80,9 @@ public:
                     const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
                     const size_t chunk = (i + rank_count - s) % rank_count;
 
-                    Request request;
-                    request.type = RequestType::kWriteReduce;
-                    request.src_rank = task.rankIds[i];
-                    request.dst_rank = task.rankIds[next];
-                    request.src_offset = chunk_offset[chunk];
-                    request.dst_offset = chunk_offset[chunk];
-                    request.data_size = chunk_size[chunk];
-                    request.data_type = task.data_type;
-                    request.reduce_op = task.reduce_op;
-
-                    Status status = ExucuteDataTransfer(topoContext, request);
+                    const auto offset = chunk_offset[chunk];
+                    Status status = Reduce(task, task.rankIds[i], task.rankIds[next],
+                                           offset, offset, chunk_size[chunk]);
                     if (status != Status::kOk) {
                         return status;
                     }
@@ -119,16 +98,9 @@ public:
                     const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
                     const size_t chunk = (i + 1 + rank_count - t) % rank_count;
 
-                    Request request;
-                    request.type = RequestType::kWrite;
-                    request.src_rank = task.rankIds[i];
-                    request.dst_rank = task.rankIds[next];
-                    request.src_offset = chunk_offset[chunk];
-                    request.dst_offset = chunk_offset[chunk];
-                    request.data_size = chunk_size[chunk];
-                    request.data_type = task.data_type;
-
-                    Status status = ExucuteDataTransfer(topoContext, request);
+                    const auto offset = chunk_offset[chunk];
+                    Status status = Copy(task, task.rankIds[i], task.rankIds[next],
+                                         offset, offset, chunk_size[chunk]);
                     if (status != Status::kOk) {
                         return status;
                     }
@@ -141,16 +113,9 @@ public:
                     const size_t next = (i + 1 == rank_count) ? 0 : i + 1;
                     const size_t chunk = (i + rank_count - t) % rank_count;
 
-                    Request request;
-                    request.type = RequestType::kWrite;
-                    request.src_rank = task.rankIds[i];
-                    request.dst_rank = task.rankIds[next];
-                    request.src_offset = chunk_offset[chunk];
-                    request.dst_offset = chunk_offset[chunk];
-                    request.data_size = chunk_size[chunk];
-                    request.data_type = task.data_type;
-
-                    Status status = ExucuteDataTransfer(topoContext, request);
+                    const auto offset = chunk_offset[chunk];
+                    Status status = Copy(task, task.rankIds[i], task.rankIds[next],
+                                         offset, offset, chunk_size[chunk]);
                     if (status != Status::kOk) {
                         return status;
                     }

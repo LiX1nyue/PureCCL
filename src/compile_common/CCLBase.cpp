@@ -99,7 +99,22 @@ uint64_t GetElementSize(const std::string& data_type)
     return it == kElementSize.end() ? 0 : it->second;
 }
 
-Status CCLBase::ExucuteDataTransfer(const TopoContext& topoContext, const Request& request) const
+bool CCLBase::SetTaskContext(const TopoContext& topology, const OpTask& task) const
+{
+    allowed_ranks_.clear();
+    task_data_size_ = 0;
+    for (uint32_t rank : task.rankIds) {
+        RankCoordinate coordinate;
+        if (!topology.GetRankCoordinate(rank, coordinate) || !allowed_ranks_.insert(rank).second) {
+            allowed_ranks_.clear();
+            return false;
+        }
+    }
+    task_data_size_ = task.data_size;
+    return !allowed_ranks_.empty();
+}
+
+Status CCLBase::ExucuteDataTransfer(const Request& request) const
 {
     // 1. 将请求类型转换为流矩阵中的任务类型，例如 kWrite -> TRANS_MEM。
     std::string task_type;
@@ -130,11 +145,9 @@ Status CCLBase::ExucuteDataTransfer(const TopoContext& topoContext, const Reques
             request.dst_offset > std::numeric_limits<uint64_t>::max() - request.data_size) {
             return Status::kError;
         }
-        if (has_task_context_) {
-            if (request.src_offset + request.data_size > task_data_size_ ||
-                request.dst_offset + request.data_size > task_data_size_) {
-                return Status::kError;
-            }
+        if (request.src_offset + request.data_size > task_data_size_ ||
+            request.dst_offset + request.data_size > task_data_size_) {
+            return Status::kError;
         }
     }
 
@@ -144,25 +157,12 @@ Status CCLBase::ExucuteDataTransfer(const TopoContext& topoContext, const Reques
     }
 
     if (request.type != RequestType::kSync) {
-        RankCoordinate coordinate;
-        if (!topoContext.GetRankCoordinate(request.src_rank, coordinate)) {
-            return Status::kError;
-        }
         if (IsLocalRequest(request.type) && request.dst_rank != request.src_rank) {
             return Status::kError;
         }
-        if (IsRemoteRequest(request.type) &&
-            !topoContext.GetRankCoordinate(request.dst_rank, coordinate)) {
+        if (allowed_ranks_.count(request.src_rank) == 0 ||
+            (IsRemoteRequest(request.type) && allowed_ranks_.count(request.dst_rank) == 0)) {
             return Status::kError;
-        }
-        if (has_task_context_) {
-            if (allowed_ranks_.find(request.src_rank) == allowed_ranks_.end()) {
-                return Status::kError;
-            }
-            if (IsRemoteRequest(request.type) &&
-                allowed_ranks_.find(request.dst_rank) == allowed_ranks_.end()) {
-                return Status::kError;
-            }
         }
     }
 
@@ -220,6 +220,35 @@ Status CCLBase::ExucuteDataTransfer(const TopoContext& topoContext, const Reques
         last_flow_index_by_rank_[request.dst_rank] = new_index;
     }
     return Status::kOk;
+}
+
+Status CCLBase::Copy(const OpTask& task, uint32_t src_rank, uint32_t dst_rank,
+                     uint64_t src_offset, uint64_t dst_offset, uint64_t data_size) const
+{
+    Request request{};
+    request.type = src_rank == dst_rank ? RequestType::kLocalCopy : RequestType::kWrite;
+    request.src_rank = src_rank;
+    request.dst_rank = dst_rank;
+    request.src_offset = src_offset;
+    request.dst_offset = dst_offset;
+    request.data_size = data_size;
+    request.data_type = task.data_type;
+    return ExucuteDataTransfer(request);
+}
+
+Status CCLBase::Reduce(const OpTask& task, uint32_t src_rank, uint32_t dst_rank,
+                       uint64_t src_offset, uint64_t dst_offset, uint64_t data_size) const
+{
+    Request request{};
+    request.type = src_rank == dst_rank ? RequestType::kLocalReduce : RequestType::kWriteReduce;
+    request.src_rank = src_rank;
+    request.dst_rank = dst_rank;
+    request.src_offset = src_offset;
+    request.dst_offset = dst_offset;
+    request.data_size = data_size;
+    request.data_type = task.data_type;
+    request.reduce_op = task.reduce_op;
+    return ExucuteDataTransfer(request);
 }
 
 int CCLBase::OutputFlowCSV() const

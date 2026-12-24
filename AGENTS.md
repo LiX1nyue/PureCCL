@@ -32,7 +32,7 @@
 
 ## 算法 API 与易错点
 
-- 用户算法继承 `CCLBase`，只需实现 `Run(topoContext, task)`；请求必须经 `ExucuteDataTransfer(topoContext, request)` 提交，结束必须调用无参 `OutputFlowCSV()`。`FlowMatrix`、输出路径等为 `private`，`CCLRunner` 是 friend 负责注入路径和任务上下文。
+- 用户算法继承 `CCLBase`，只需实现 `Run(topoContext, task)`；请求必须经 `ExucuteDataTransfer(request)` 提交，结束必须调用无参 `OutputFlowCSV()`。`FlowMatrix`、输出路径等为 `private`，`CCLRunner` 是 friend 负责注入路径和任务上下文。
 - 保留既有拼写/契约：`ExucuteDataTransfer`、`loadinput`、`serId`、`rankIds`、`data_type` 等不要顺手改名。
 - 数据类型字节数只认 `CCLBase.cpp` 的 `kElementSize` 白名单（`CCLFlowsChecker` 有同步副本）；未知类型返回 0。
 - 内层 `main.cpp` 顺序处理全部 ops，每 op 新建算法实例并输出 `op_<三位下标>_<op>.csv`；某 op 失败仍继续后续 op，最终返回非零。

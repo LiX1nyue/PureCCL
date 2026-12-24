@@ -7,11 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <unordered_set>
 
 class DirectAllGather : public CCLBase {
 public:
-    Status Run(const TopoContext& topoContext, const OpTask& task) const override
+    Status Run(const TopoContext&, const OpTask& task) const override
     {
         if (task.op != "allgather" && task.op != "all_gather") {
             ReportError("DirectAllGather does not support op: " + task.op);
@@ -35,49 +34,25 @@ public:
             return ReportError("DirectAllGather: shard size must be a multiple of the element size");
         }
 
-        std::unordered_set<std::uint32_t> seen;
-        for (const auto rank : ranks) {
-            if (!seen.insert(rank).second) {
-                return ReportError("DirectAllGather: duplicate rank " + std::to_string(rank));
-            }
-            RankCoordinate coordinate{};
-            if (!topoContext.GetRankCoordinate(rank, coordinate)) {
-                return ReportError("DirectAllGather: rank missing from topology: " + std::to_string(rank));
-            }
-        }
-
         // Slot zero is already in place. Save every other owner's input before
         // an incoming write to slot zero can overwrite it on that rank.
         for (std::size_t slot = 1; slot < ranks.size(); ++slot) {
-            Request copy{};
-            copy.type = RequestType::kLocalCopy;
-            copy.src_rank = ranks[slot];
-            copy.dst_rank = ranks[slot];
-            copy.src_offset = 0;
-            copy.dst_offset = slot * shardSize;
-            copy.data_size = shardSize;
-            copy.data_type = task.data_type;
-            const Status status = ExucuteDataTransfer(topoContext, copy);
+            const Status status = Copy(task, ranks[slot], ranks[slot], 0,
+                                       slot * shardSize, shardSize);
             if (status != Status::kOk) {
                 return status;
             }
         }
 
         for (std::size_t slot = 0; slot < ranks.size(); ++slot) {
-            Request write{};
-            write.type = RequestType::kWrite;
-            write.src_rank = ranks[slot];
-            write.src_offset = slot * shardSize;
-            write.dst_offset = write.src_offset;
-            write.data_size = shardSize;
-            write.data_type = task.data_type;
+            const auto source = ranks[slot];
+            const auto offset = slot * shardSize;
 
             for (const auto destination : ranks) {
-                if (destination == write.src_rank) {
+                if (destination == source) {
                     continue;
                 }
-                write.dst_rank = destination;
-                const Status status = ExucuteDataTransfer(topoContext, write);
+                const Status status = Copy(task, source, destination, offset, offset, shardSize);
                 if (status != Status::kOk) {
                     return status;
                 }

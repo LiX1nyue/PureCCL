@@ -6,11 +6,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <unordered_set>
 
 class OwnerReduceScatter : public CCLBase {
 public:
-    Status Run(const TopoContext& topoContext, const OpTask& task) const override
+    Status Run(const TopoContext&, const OpTask& task) const override
     {
         if (task.op != "reducescatter" && task.op != "reduce_scatter") {
             ReportError("OwnerReduceScatter does not support op: " + task.op);
@@ -38,33 +37,16 @@ public:
             return ReportError("Each rank block must contain a whole number of elements");
         }
 
-        std::unordered_set<std::uint32_t> seen;
-        for (const auto rank : ranks) {
-            if (!seen.insert(rank).second) {
-                return ReportError("Duplicate rank in rankIds");
-            }
-            RankCoordinate coordinate{};
-            if (!topoContext.GetRankCoordinate(rank, coordinate)) {
-                return ReportError("Participant rank is missing from the topology");
-            }
-        }
-
         // 所有者的原始块就是累加初值，仅归约其他 rank 的同一块。
         for (std::size_t i = 0; i < ranks.size(); ++i) {
-            Request reduce{};
-            reduce.type = RequestType::kWriteReduce;
-            reduce.dst_rank = ranks[i];
-            reduce.src_offset = reduce.dst_offset = i * blockBytes;
-            reduce.data_size = blockBytes;
-            reduce.data_type = task.data_type;
-            reduce.reduce_op = task.reduce_op;
+            const auto owner = ranks[i];
+            const auto offset = i * blockBytes;
 
             for (const auto source : ranks) {
-                if (source == reduce.dst_rank) {
+                if (source == owner) {
                     continue;
                 }
-                reduce.src_rank = source;
-                const Status status = ExucuteDataTransfer(topoContext, reduce);
+                const Status status = Reduce(task, source, owner, offset, offset, blockBytes);
                 if (status != Status::kOk) {
                     return status;
                 }
@@ -74,16 +56,8 @@ public:
         // 本地拷贝依赖该 rank 先前的流：块 0 已被读出，自有块也已归约完成。
         // 第一个所有者的结果本来就在偏移 0，单 rank 时同样无需搬运。
         for (std::size_t i = 1; i < ranks.size(); ++i) {
-            Request copy{};
-            copy.type = RequestType::kLocalCopy;
-            copy.src_rank = ranks[i];
-            copy.dst_rank = ranks[i];
-            copy.src_offset = i * blockBytes;
-            copy.dst_offset = 0;
-            copy.data_size = blockBytes;
-            copy.data_type = task.data_type;
-
-            const Status status = ExucuteDataTransfer(topoContext, copy);
+            const auto owner = ranks[i];
+            const Status status = Copy(task, owner, owner, i * blockBytes, 0, blockBytes);
             if (status != Status::kOk) {
                 return status;
             }

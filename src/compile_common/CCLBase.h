@@ -18,10 +18,16 @@ public:
 
     // 提交一条数据搬运/归约请求，在流矩阵中追加一条流，并按 rank 建立前后依赖。
     // 会校验请求类型、rank、数据类型、归约操作、数据大小和偏移范围。
-    virtual Status ExucuteDataTransfer(
-        const TopoContext& topoContext,
-        const Request& request
-    ) const;
+    virtual Status ExucuteDataTransfer(const Request& request) const;
+
+    // 将源区间复制到目的区间；同 rank 为本地拷贝，跨 rank 为远端写。
+    Status Copy(const OpTask& task, uint32_t src_rank, uint32_t dst_rank,
+                uint64_t src_offset, uint64_t dst_offset, uint64_t data_size) const;
+
+    // 将源区间归约到目的区间；使用 task.reduce_op，跨 rank 时由写请求完成。
+    // 两个接口的偏移和长度均以字节为单位。
+    Status Reduce(const OpTask& task, uint32_t src_rank, uint32_t dst_rank,
+                  uint64_t src_offset, uint64_t dst_offset, uint64_t data_size) const;
 
     // 将当前流矩阵以 flows CSV 格式落盘到框架注入的输出路径。
     // 用户算法只能调用本接口；输出路径由 main 通过 CCLRunner 指定。
@@ -33,18 +39,12 @@ public:
     Status ReportError(const std::string& message) const;
 
     // 算法整体执行入口，用户算法只需实现本函数（例如编排 ring allreduce）。
-    // 要求：算法所需的数据搬运/归约必须通过 ExucuteDataTransfer() 提交，
+    // 要求：算法所需的数据搬运/归约必须通过 Copy、Reduce 或 ExucuteDataTransfer 提交，
     // 最终流矩阵必须通过 OutputFlowCSV() 落盘；禁止自行构造 FlowMatrix 或直接写文件。
     virtual Status Run(
         const TopoContext& topoContext,
         const OpTask& task
     ) const = 0;
-
-    // 当前已生成的流矩阵（只读）。
-    const FlowMatrix& GetFlowMatrix() const
-    {
-        return flow_matrix_;
-    }
 
 private:
     friend class CCLRunner;
@@ -56,19 +56,12 @@ private:
     }
 
     // 仅框架运行器可注入当前任务的上下文，用于校验 rank 与内存范围。
-    void SetTaskContext(const OpTask& task) const
-    {
-        has_task_context_ = true;
-        task_data_size_ = task.data_size;
-        allowed_ranks_.clear();
-        allowed_ranks_.insert(task.rankIds.begin(), task.rankIds.end());
-    }
+    bool SetTaskContext(const TopoContext& topology, const OpTask& task) const;
 
     mutable std::string output_path_;
     mutable FlowMatrix flow_matrix_;
     // 每个 rank 最近一条涉及的流在 flow_matrix_.flows 中的下标，用于连接依赖。
     mutable std::unordered_map<uint32_t, size_t> last_flow_index_by_rank_;
-    mutable bool has_task_context_ = false;
     mutable uint64_t task_data_size_ = 0;
     mutable std::unordered_set<uint32_t> allowed_ranks_;
     mutable uint64_t next_flow_id_ = 0;
