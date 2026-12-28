@@ -2,7 +2,10 @@
 
 #include <sqlite3.h>
 
+#include <chrono>
+#include <limits>
 #include <system_error>
+#include <thread>
 
 namespace {
 
@@ -48,6 +51,10 @@ CREATE TABLE IF NOT EXISTS runs (
     error TEXT NOT NULL,
     started_at TEXT NOT NULL,
     finished_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS metadata_migrations (
+    name TEXT PRIMARY KEY
 );
 
 CREATE INDEX IF NOT EXISTS idx_algorithm_versions_algorithm_id
@@ -149,9 +156,10 @@ std::string ColumnText(sqlite3_stmt* statement, int column)
 
 bool BindVersionFields(Statement& statement,
                        const AlgorithmVersionMetadata& version,
+                       int64_t algorithm_id,
                        std::string& error)
 {
-    if (!statement.BindInt64(1, version.algorithm_id, error) ||
+    if (!statement.BindInt64(1, algorithm_id, error) ||
         !statement.BindText(2, version.uid, error) ||
         !statement.BindText(3, version.version, error) ||
         !statement.BindText(4, version.class_name, error) ||
@@ -297,54 +305,125 @@ bool SqliteMetadataStore::GetOrCreateAlgorithmId(
 
 bool SqliteMetadataStore::WriteVersion(
     const AlgorithmVersionMetadata& version,
+    int64_t algorithm_id,
     bool ignore_conflicts,
     std::string& error) const
 {
-    int64_t algorithm_id = 0;
-    if (!GetOrCreateAlgorithmId(version.algorithm_name,
-                                version.created_at,
-                                algorithm_id,
-                                error)) {
-        return false;
-    }
-
-    AlgorithmVersionMetadata stored = version;
-    stored.algorithm_id = algorithm_id;
-
     Statement statement(db_,
                         ignore_conflicts ? kInsertOrIgnoreVersionSql
                                          : kInsertVersionSql,
                         error);
     if (!statement.Valid() ||
-        !BindVersionFields(statement, stored, error) ||
+        !BindVersionFields(statement, version, algorithm_id, error) ||
         !statement.StepDone(error)) {
         return false;
     }
     return true;
 }
 
-bool SqliteMetadataStore::SaveVersion(
-    const AlgorithmVersionMetadata& version,
+bool SqliteMetadataStore::AssignVersion(
+    AlgorithmVersionMetadata& version,
+    bool update,
+    std::string& error) const
+{
+    if (!update) {
+        const std::string requested_name = version.algorithm_name;
+        for (uint64_t suffix = 1; ; ++suffix) {
+            Statement name(db_, "SELECT 1 FROM algorithms WHERE name = ?;", error);
+            if (!name.Valid() || !name.BindText(1, version.algorithm_name, error)) {
+                return false;
+            }
+            const int rc = name.Step(error);
+            if (rc == SQLITE_DONE) {
+                break;
+            }
+            if (rc != SQLITE_ROW) {
+                return false;
+            }
+            version.algorithm_name = requested_name + "(" + std::to_string(suffix) + ")";
+        }
+    }
+    if (!GetOrCreateAlgorithmId(version.algorithm_name, version.created_at,
+                                version.algorithm_id, error)) {
+        return false;
+    }
+
+    Statement latest(db_,
+                     "SELECT COALESCE(MAX(CAST(SUBSTR(version, 2) AS INTEGER)), 0) "
+                     "FROM algorithm_versions WHERE algorithm_id = ? "
+                     "AND version GLOB 'v[0-9]*' "
+                     "AND SUBSTR(version, 2) NOT GLOB '*[^0-9]*';", error);
+    if (!latest.Valid() || !latest.BindInt64(1, version.algorithm_id, error) ||
+        latest.Step(error) != SQLITE_ROW) {
+        return false;
+    }
+    const int64_t max_version = sqlite3_column_int64(latest.Get(), 0);
+    if (max_version >= std::numeric_limits<int>::max()) {
+        error = "algorithm version number limit reached: " + version.algorithm_name;
+        return false;
+    }
+    version.version = "v" + std::to_string(max_version + 1);
+    return true;
+}
+
+bool SqliteMetadataStore::SaveNextVersion(
+    AlgorithmVersionMetadata& version,
+    bool update,
     std::string& error) const
 {
     if (db_ == nullptr) {
         error = "metadata database is not open";
         return false;
     }
-    if (!Exec("BEGIN IMMEDIATE;", error)) {
+    constexpr int kMaxAttempts = 3;
+    for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
+        AlgorithmVersionMetadata candidate = version;
+        error.clear();
+        if (Exec("BEGIN IMMEDIATE;", error) &&
+            AssignVersion(candidate, update, error) &&
+            WriteVersion(candidate, candidate.algorithm_id, false, error) &&
+            Exec("COMMIT;", error)) {
+            version = std::move(candidate);
+            return true;
+        }
+
+        const int rc = sqlite3_extended_errcode(db_) & 0xff;
+        if (!sqlite3_get_autocommit(db_)) {
+            std::string rollback_error;
+            if (!Exec("ROLLBACK;", rollback_error)) {
+                error += "; rollback failed: " + rollback_error;
+                return false;
+            }
+        }
+        if (rc != SQLITE_BUSY && rc != SQLITE_LOCKED) {
+            // A uniqueness error here is a real conflict; the next vN was
+            // already computed under the write lock, so retrying cannot fix it.
+            return false;
+        }
+        if (attempt < kMaxAttempts) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20 * attempt));
+        }
+    }
+    error = "metadata database is busy after " + std::to_string(kMaxAttempts) +
+            " attempts: " + error;
+    return false;
+}
+
+bool SqliteMetadataStore::NeedsLegacyImport(bool& needed, std::string& error) const
+{
+    if (db_ == nullptr) {
+        error = "metadata database is not open";
         return false;
     }
-    if (!WriteVersion(version, false, error)) {
-        std::string ignored;
-        Exec("ROLLBACK;", ignored);
+    Statement statement(db_,
+                        "SELECT 1 FROM metadata_migrations WHERE name = 'legacy_manifests';",
+                        error);
+    if (!statement.Valid()) {
         return false;
     }
-    if (!Exec("COMMIT;", error)) {
-        std::string ignored;
-        Exec("ROLLBACK;", ignored);
-        return false;
-    }
-    return true;
+    const int rc = statement.Step(error);
+    needed = rc == SQLITE_DONE;
+    return rc == SQLITE_ROW || rc == SQLITE_DONE;
 }
 
 bool SqliteMetadataStore::ImportLegacyVersions(
@@ -355,9 +434,6 @@ bool SqliteMetadataStore::ImportLegacyVersions(
         error = "metadata database is not open";
         return false;
     }
-    if (versions.empty()) {
-        return true;
-    }
     if (!Exec("BEGIN IMMEDIATE;", error)) {
         return false;
     }
@@ -367,8 +443,23 @@ bool SqliteMetadataStore::ImportLegacyVersions(
         Exec("ROLLBACK;", ignored);
     };
 
-    for (const AlgorithmVersionMetadata& version : versions) {
-        if (!WriteVersion(version, true, error)) {
+    // Another process may have imported the same manifests while we scanned them.
+    bool needed = false;
+    if (!NeedsLegacyImport(needed, error)) {
+        rollback();
+        return false;
+    }
+    if (needed) {
+        for (const AlgorithmVersionMetadata& version : versions) {
+            int64_t algorithm_id = 0;
+            if (!GetOrCreateAlgorithmId(version.algorithm_name, version.created_at,
+                                        algorithm_id, error) ||
+                !WriteVersion(version, algorithm_id, true, error)) {
+                rollback();
+                return false;
+            }
+        }
+        if (!Exec("INSERT INTO metadata_migrations(name) VALUES('legacy_manifests');", error)) {
             rollback();
             return false;
         }

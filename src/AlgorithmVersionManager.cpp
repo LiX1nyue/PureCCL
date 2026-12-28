@@ -5,7 +5,6 @@
 #include <exception>
 #include <filesystem>
 #include <system_error>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -26,27 +25,55 @@ using algorithm_utils::ReadTextFile;
 namespace {
 
 constexpr char kWorkArea[] = ".pureccl";
+constexpr char kRevisions[] = "revisions";
 
 bool IsValidPathComponent(const std::string& value)
 {
     if (value.empty() || value == "." || value == "..") {
         return false;
     }
-    return value.find('/') == std::string::npos &&
+    return value.find('\0') == std::string::npos &&
+           value.find('/') == std::string::npos &&
            value.find('\\') == std::string::npos;
 }
 
-void CleanupBinaryArtifacts(const std::filesystem::path& binary_path)
+struct ScopedDirectoryCleanup
 {
-    std::error_code ec;
-    std::filesystem::remove(binary_path, ec);
-    std::filesystem::remove(binary_path.parent_path(), ec);
-    std::filesystem::remove(binary_path.parent_path().parent_path(), ec);
-}
+    std::filesystem::path path;
+
+    ~ScopedDirectoryCleanup()
+    {
+        if (!path.empty()) {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    }
+};
 
 std::filesystem::path MetadataDatabasePath(const std::filesystem::path& root)
 {
     return root / kWorkArea / "metadata.db";
+}
+
+bool ResolveArtifact(const std::filesystem::path& path,
+                     const std::filesystem::path& allowed_root,
+                     std::filesystem::path& resolved)
+{
+    std::error_code ec;
+    const std::filesystem::path canonical_path = std::filesystem::canonical(path, ec);
+    if (ec || !std::filesystem::is_regular_file(canonical_path, ec)) {
+        return false;
+    }
+    const std::filesystem::path canonical_root = std::filesystem::canonical(allowed_root, ec);
+    if (ec) {
+        return false;
+    }
+    const std::filesystem::path relative = canonical_path.lexically_relative(canonical_root);
+    if (relative.empty() || relative == "." || *relative.begin() == "..") {
+        return false;
+    }
+    resolved = canonical_path;
+    return true;
 }
 
 bool ParseManifestVersion(const std::filesystem::path& manifest_path,
@@ -91,30 +118,22 @@ void CollectManifestVersions(
     const std::filesystem::path& algorithms_root,
     std::vector<AlgorithmVersionMetadata>& versions)
 {
-    std::error_code ec;
-    if (!std::filesystem::exists(algorithms_root, ec)) {
+    if (!std::filesystem::exists(algorithms_root)) {
         return;
     }
 
-    for (const auto& algorithm_entry :
-         std::filesystem::directory_iterator(algorithms_root, ec)) {
-        if (ec) {
-            return;
-        }
-        if (!algorithm_entry.is_directory(ec)) {
+    for (const auto& algorithm_entry : std::filesystem::directory_iterator(algorithms_root)) {
+        if (!algorithm_entry.is_directory()) {
             continue;
         }
         for (const auto& version_entry :
-             std::filesystem::directory_iterator(algorithm_entry.path(), ec)) {
-            if (ec) {
-                return;
-            }
-            if (!version_entry.is_directory(ec)) {
+             std::filesystem::directory_iterator(algorithm_entry.path())) {
+            if (!version_entry.is_directory()) {
                 continue;
             }
             const std::filesystem::path manifest_path =
                 version_entry.path() / "manifest.json";
-            if (!std::filesystem::exists(manifest_path, ec)) {
+            if (!std::filesystem::exists(manifest_path)) {
                 continue;
             }
             AlgorithmVersionMetadata metadata;
@@ -133,13 +152,47 @@ bool OpenMetadataStore(const std::filesystem::path& root,
         return false;
     }
 
+    bool needs_import = false;
+    if (!store.NeedsLegacyImport(needs_import, error)) {
+        return false;
+    }
+    if (!needs_import) {
+        return true;
+    }
+
     std::vector<AlgorithmVersionMetadata> manifest_versions;
-    CollectManifestVersions(root / kWorkArea / "algorithms", manifest_versions);
+    try {
+        CollectManifestVersions(root / kWorkArea / "algorithms", manifest_versions);
+    } catch (const std::filesystem::filesystem_error& ex) {
+        error = std::string("failed to scan legacy metadata: ") + ex.what();
+        return false;
+    }
     if (!store.ImportLegacyVersions(manifest_versions, error)) {
         error = "failed to import legacy metadata: " + error;
         return false;
     }
     return true;
+}
+
+bool FindPublishedVersion(const SqliteMetadataStore& store,
+                          const std::string& algorithm_name,
+                          const std::string& version,
+                          AlgorithmVersionMetadata& selected,
+                          std::string& error)
+{
+    bool found = false;
+    const bool queried = version.empty()
+        ? store.FindLatestVersion(algorithm_name, selected, found, error)
+        : store.FindVersion(algorithm_name, version, selected, found, error);
+    if (!queried) {
+        error = "failed to query metadata: " + error;
+        return false;
+    }
+    if (!found) {
+        error = version.empty() ? "no available algorithm version for " + algorithm_name
+                                : "algorithm version not found: " + algorithm_name + " " + version;
+    }
+    return found;
 }
 
 } // namespace
@@ -158,6 +211,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     bool update) const
 {
     compile_error.clear();
+    result = {};
     if (!IsValidPathComponent(algorithm_name)) {
         compile_error = "invalid algorithm name";
         return false;
@@ -168,93 +222,73 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     }
 
     const std::filesystem::path root(workspace_root_);
-    const std::filesystem::path algorithms_root = root / kWorkArea / "algorithms";
-    std::error_code ec;
-
     SqliteMetadataStore store(MetadataDatabasePath(root));
     if (!OpenMetadataStore(root, store, compile_error)) {
         return false;
     }
 
-    // 1. 解决算法重名：update 模式下保留原名以追加版本；
-    //    否则若目录已存在，自动追加 (1)、(2)... 后缀。
-    std::string final_algorithm_name = algorithm_name;
-    if (!update) {
-        int name_suffix = 0;
-        while (std::filesystem::exists(algorithms_root / final_algorithm_name, ec)) {
-            ec.clear();
-            ++name_suffix;
-            final_algorithm_name =
-                algorithm_name + "(" + std::to_string(name_suffix) + ")";
+    const std::filesystem::path staging_root = root / kWorkArea / "staging";
+    const std::filesystem::path revisions_rel =
+        std::filesystem::path(kWorkArea) / "bin" / "algorithms" / kRevisions;
+    const std::filesystem::path revisions_root = root / revisions_rel;
+    std::error_code ec;
+    std::filesystem::create_directories(staging_root, ec);
+    if (ec) {
+        compile_error = "failed to create staging root: " + ec.message();
+        return false;
+    }
+    std::filesystem::create_directories(revisions_root, ec);
+    if (ec) {
+        compile_error = "failed to create revisions root: " + ec.message();
+        return false;
+    }
+
+    // staging 保留到提交结束，保证同一个 UID 在发布期间也只有一个请求可以使用。
+    ScopedDirectoryCleanup staging;
+    std::string uid;
+    while (staging.path.empty()) {
+        uid = GenerateUid();
+        const std::filesystem::path candidate = staging_root / uid;
+        const bool created = std::filesystem::create_directory(candidate, ec);
+        if (ec && ec != std::errc::file_exists) {
+            compile_error = "failed to create upload staging: " + ec.message();
+            return false;
+        }
+        if (!created) {
+            continue;
+        }
+        ScopedDirectoryCleanup reservation{candidate};
+        const bool already_published = std::filesystem::exists(revisions_root / uid, ec);
+        if (ec) {
+            compile_error = "failed to check revision path: " + ec.message();
+            return false;
+        }
+        if (!already_published) {
+            staging.path.swap(reservation.path);
         }
     }
-    const std::filesystem::path algorithm_dir = algorithms_root / final_algorithm_name;
 
-    // 2. 分配目标版本号（编译成功后才会真正创建该入库目录）。
-    int max_version = 0;
-    if (std::filesystem::exists(algorithm_dir, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(algorithm_dir, ec)) {
-            if (!entry.is_directory(ec)) {
-                continue;
-            }
-            const int version_number = ParseVersionNumber(entry.path().filename().string());
-            if (version_number > max_version) {
-                max_version = version_number;
-            }
-        }
-    }
-    const std::string version = "v" + std::to_string(max_version + 1);
-
-    // 3. 先复制源码到编译区域并编译生成二进制；失败时直接返回编译报错，不入库。
-    const std::filesystem::path build_rel =
-        std::filesystem::path(kWorkArea) / "build" / "algorithms" /
-        final_algorithm_name / version;
-    const std::filesystem::path build_dir = root / build_rel;
-    const std::filesystem::path binary_rel =
-        std::filesystem::path(kWorkArea) / "bin" / "algorithms" /
-        final_algorithm_name / version / "runner";
-    const std::filesystem::path binary_path = root / binary_rel;
-
+    const std::filesystem::path build_dir = staging.path / "build";
     const std::filesystem::path log_path = build_dir / "compile.log";
     if (!docker_sandbox::CompileSourceToBinary(source_file,
-                                               build_dir,
-                                               compile_common_dir,
-                                               log_path,
-                                               binary_path)) {
+                                                build_dir,
+                                                compile_common_dir,
+                                                log_path)) {
         compile_error = ReadTextFile(log_path);
         if (compile_error.empty()) {
             compile_error = "compilation failed";
         }
-        CleanupBinaryArtifacts(binary_path);
         return false;
     }
 
-    // 3. 编译成功后再将源码移动入库。
-    const std::filesystem::path version_dir = algorithm_dir / version;
     const std::filesystem::path source_path(source_file);
-    const std::filesystem::path target_dir = version_dir / "source";
-    const std::filesystem::path target_file = target_dir / source_path.filename();
-
-    std::filesystem::create_directories(target_dir, ec);
-    if (ec) {
-        compile_error = ec.message();
-        CleanupBinaryArtifacts(binary_path);
-        return false;
-    }
-    std::filesystem::copy_file(source_path, target_file, ec);
-    if (ec) {
-        compile_error = ec.message();
-        std::filesystem::remove_all(version_dir, ec);
-        CleanupBinaryArtifacts(binary_path);
-        return false;
-    }
-
-    const uint64_t source_size = std::filesystem::file_size(target_file, ec);
+    const std::filesystem::path source_in_revision =
+        std::filesystem::path("source") / source_path.filename();
+    const std::filesystem::path compiled_source = build_dir / source_in_revision;
+    const uint64_t source_size = std::filesystem::file_size(compiled_source, ec);
     std::string source_sha256;
-    if (ec || !ComputeFileSha256(target_file, source_sha256)) {
+    if (ec || !ComputeFileSha256(compiled_source, source_sha256)) {
         compile_error = ec ? ec.message() : "failed to compute source hash";
-        std::filesystem::remove_all(version_dir, ec);
-        CleanupBinaryArtifacts(binary_path);
         return false;
     }
 
@@ -262,32 +296,17 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
         std::filesystem::absolute(source_path, ec).lexically_normal();
     const std::string original_path = ec ? source_file : absolute_source.string();
 
-    std::unordered_set<std::string> used_uids;
-    std::vector<AlgorithmVersionMetadata> existing_versions;
-    std::string db_error;
-    if (!store.ListVersions(existing_versions, db_error)) {
-        compile_error = "failed to list metadata: " + db_error;
-        std::filesystem::remove_all(version_dir, ec);
-        CleanupBinaryArtifacts(binary_path);
-        return false;
-    }
-    for (const AlgorithmVersionMetadata& existing : existing_versions) {
-        if (!existing.uid.empty()) {
-            used_uids.insert(existing.uid);
-        }
-    }
-    const std::string uid = GenerateUid(used_uids);
     const std::string timestamp = CurrentUtcTimestamp();
+    const std::filesystem::path revision_rel = revisions_rel / uid;
 
     AlgorithmVersionMetadata metadata;
     metadata.uid = uid;
-    metadata.algorithm_name = final_algorithm_name;
+    metadata.algorithm_name = algorithm_name;
     // 保留旧元数据字段；具体类名由各版本的源码声明。
     metadata.class_name = "PureCCLAlgorithmRegistration::Type";
-    metadata.version = version;
     metadata.status = "built";
     metadata.source_file = source_path.filename().string();
-    metadata.source_path = "source/" + metadata.source_file;
+    metadata.source_path = (revision_rel / source_in_revision).generic_string();
     metadata.original_path = original_path;
     metadata.source_size = source_size;
     metadata.source_sha256 = source_sha256;
@@ -296,24 +315,77 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     metadata.build_status = "built";
     metadata.compiler = "g++";
     metadata.compile_common = compile_common_dir;
-    metadata.binary_path = binary_rel.generic_string();
-    metadata.build_log = (build_rel / "compile.log").generic_string();
+    metadata.binary_path = (revision_rel / "runner").generic_string();
+    metadata.build_log = (revision_rel / "compile.log").generic_string();
     metadata.built_at = timestamp;
 
-    if (!store.SaveVersion(metadata, db_error)) {
+    // 一次 rename 同时发布实际编译的源码、runner 和日志；提交前查询不可见。
+    std::filesystem::path revision_path = root / revision_rel;
+    std::filesystem::rename(build_dir, revision_path, ec);
+    if (ec) {
+        compile_error = "failed to publish revision: " + ec.message();
+        return false;
+    }
+    ScopedDirectoryCleanup revision{std::move(revision_path)};
+    std::string db_error;
+    if (!store.SaveNextVersion(metadata, update, db_error)) {
         compile_error = "failed to save metadata to sqlite: " + db_error;
-        std::filesystem::remove_all(version_dir, ec);
-        CleanupBinaryArtifacts(binary_path);
+        return false;
+    }
+    revision.path.clear(); // SQLite 已持有该 revision，不能再随本次请求清理。
+
+    result.uid = uid;
+    result.algorithm_name = metadata.algorithm_name;
+    result.version = metadata.version;
+    result.source_path = (root / metadata.source_path).lexically_normal().string();
+    if (metadata.algorithm_name != algorithm_name) {
+        result.renamed_from = algorithm_name;
+    }
+    return true;
+}
+
+bool AlgorithmVersionManager::GetAlgorithmSourcePath(
+    const std::string& algorithm_name,
+    const std::string& version,
+    std::string& source_path,
+    std::string& error) const
+{
+    source_path.clear();
+    error.clear();
+    if (!IsValidPathComponent(algorithm_name) ||
+        (!version.empty() && !IsValidPathComponent(version))) {
+        error = "invalid algorithm name or version";
         return false;
     }
 
-    result.uid = uid;
-    result.algorithm_name = final_algorithm_name;
-    result.version = version;
-    result.source_path = target_file.lexically_normal().string();
-    if (final_algorithm_name != algorithm_name) {
-        result.renamed_from = algorithm_name;
+    const std::filesystem::path root(workspace_root_);
+    SqliteMetadataStore store(MetadataDatabasePath(root));
+    AlgorithmVersionMetadata selected;
+    if (!OpenMetadataStore(root, store, error) ||
+        !FindPublishedVersion(store, algorithm_name, version, selected, error)) {
+        return false;
     }
+
+    const std::filesystem::path stored_path(selected.source_path);
+    const std::filesystem::path legacy_root = root / kWorkArea / "algorithms";
+    const std::filesystem::path revisions_root =
+        root / kWorkArea / "bin" / "algorithms" / kRevisions;
+    std::filesystem::path resolved;
+    // 旧记录中的 source/... 相对于该算法版本目录；新记录相对于 workspace。
+    if (!stored_path.empty() && *stored_path.begin() == "source") {
+        const std::filesystem::path legacy_version =
+            legacy_root / selected.algorithm_name / selected.version;
+        ResolveArtifact(legacy_version / stored_path, legacy_root, resolved);
+    } else if (!stored_path.empty() &&
+               !ResolveArtifact(root / stored_path, revisions_root, resolved)) {
+        ResolveArtifact(root / stored_path, legacy_root, resolved);
+    }
+    if (resolved.empty()) {
+        error = "algorithm source is missing or outside the repository: " +
+                algorithm_name + " " + selected.version;
+        return false;
+    }
+    source_path = resolved.string();
     return true;
 }
 
@@ -342,28 +414,10 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
-    // 1. 从 SQLite 元数据中查找指定版本；未指定时选择最新 vN 版本。
+    // 从 SQLite 元数据中查找指定版本；未指定时选择最新 vN 版本。
     AlgorithmVersionMetadata selected;
-    bool found = false;
-    std::string db_error;
-    if (version.empty()) {
-        if (!store.FindLatestVersion(algorithm_name, selected, found, db_error)) {
-            error = "failed to query metadata: " + db_error;
-            return false;
-        }
-        if (!found) {
-            error = "no available algorithm version for " + algorithm_name;
-            return false;
-        }
-    } else {
-        if (!store.FindVersion(algorithm_name, version, selected, found, db_error)) {
-            error = "failed to query metadata: " + db_error;
-            return false;
-        }
-        if (!found) {
-            error = "algorithm version not found: " + algorithm_name + " " + version;
-            return false;
-        }
+    if (!FindPublishedVersion(store, algorithm_name, version, selected, error)) {
+        return false;
     }
 
     if (selected.build_status != "built" || selected.binary_path.empty()) {
@@ -371,22 +425,17 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
-    const std::filesystem::path runner_path = root / selected.binary_path;
-    if (!std::filesystem::exists(runner_path, ec)) {
-        error = "algorithm binary not found: " + runner_path.string();
+    const std::filesystem::path stored_runner = root / selected.binary_path;
+    if (!std::filesystem::is_regular_file(stored_runner, ec)) {
+        error = "algorithm binary not found: " + stored_runner.string();
         return false;
     }
 
     // 限制元数据中的二进制只能位于 workspace/.pureccl/bin/algorithms 下。
-    const std::filesystem::path abs_bin_root =
-        AbsolutePath(root / kWorkArea / "bin" / "algorithms");
-    const std::filesystem::path abs_runner = AbsolutePath(runner_path);
-    const std::filesystem::path rel_runner =
-        std::filesystem::relative(abs_runner, abs_bin_root, ec);
-    if (ec || rel_runner.empty() || rel_runner.is_absolute() ||
-        rel_runner.native().rfind("..", 0) == 0) {
+    std::filesystem::path runner_path;
+    if (!ResolveArtifact(stored_runner, root / kWorkArea / "bin" / "algorithms", runner_path)) {
         error = "algorithm binary path escapes .pureccl/bin/algorithms: " +
-                runner_path.string();
+                stored_runner.string();
         return false;
     }
 
@@ -395,7 +444,7 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
-    // 3. 准备输出目录并启动算法运行容器。
+    // 准备本次运行的输出目录并启动算法运行容器。
     const std::filesystem::path abs_output_dir = AbsolutePath(output_dir);
     std::filesystem::create_directories(abs_output_dir, ec);
     if (ec) {
@@ -422,7 +471,7 @@ bool AlgorithmVersionManager::RunAlgorithm(
     run.uid = selected.uid;
     run.input_file = input_file;
     run.output_dir = abs_output_dir.string();
-    run.runner_path = runner_path.lexically_normal().string();
+    run.runner_path = stored_runner.lexically_normal().string();
     run.status = run_ok ? "success" : "failed";
     run.error = run_ok ? std::string() : error;
     run.started_at = started_at;

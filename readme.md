@@ -126,28 +126,32 @@ g++ -std=c++17 -Wall -Wextra \
 - `-f/--file/--source`：用户算法源码文件路径；
 - `-n/--name/--algorithm`：算法名称；
 - `-w/--workspace`：工作区根目录，默认 `.`；
-- `-p/--compile-common/--compile-common-dir`：公共编译目录，默认 `src/compile_common`。
+- `-p/--compile-common/--compile-common-dir`：公共编译目录，默认 `src/compile_common`；
+- `-u/--update`：使用原算法名追加版本，省略时同名上传会自动重命名。
 
 算法源码必须在文件末尾的全局作用域声明唯一入口，例如 `PURECCL_REGISTER_ALGORITHM(RingAllReduce);`。已有源码如果还没有这行，重新上传前需补上。未注册或重复注册会导致编译失败。
 
 成功时会输出类似信息并返回 `0`：
 
 ```text
-upload success: algorithm=ring_all_reduce version=v1 uid=... source=.pureccl/algorithms/ring_all_reduce/v1/source/ring_allreduce.cpp
+upload success: algorithm=ring_all_reduce version=v1 uid=... source=.pureccl/bin/algorithms/revisions/<uid>/source/ring_allreduce.cpp
 ```
 
 算法产物集中在 `-w/--workspace` 指定的工作区（默认当前目录）的 `.pureccl/` 下。管理器本身由构建脚本生成到项目的 `.pureccl/bin/`，运行结果仍写入 `-o` 指定的目录。
 
 ```text
-.pureccl/algorithms/<algorithm>/vN/source/<source_file>  # 入库源码
-.pureccl/metadata.db                                    # SQLite 元数据库（算法版本与运行记录）
-.pureccl/build/algorithms/<algorithm>/vN/compile.log    # 编译日志与编译缓存
-.pureccl/bin/algorithms/<algorithm>/vN/runner           # 编译产物
+.pureccl/metadata.db                                          # 算法版本与运行记录
+.pureccl/staging/<uid>/build/                                 # 本次上传的临时编译目录
+.pureccl/bin/algorithms/revisions/<uid>/source/<source_file>   # 实际编译的源码
+.pureccl/bin/algorithms/revisions/<uid>/compile.log            # 编译日志
+.pureccl/bin/algorithms/revisions/<uid>/runner                 # 编译产物
 ```
 
-`.pureccl/metadata.db` 管理算法版本元数据和运行记录。`.pureccl/algorithms/` 下已有的 `manifest.json` 会导入数据库；旧布局中位于工作区根目录的算法产物不自动迁移，可重新上传源码。运行记录写入 `runs` 表。
+同一个本地 workspace 支持多进程并发上传。各请求独立编译，随后原子移动整套产物，再由 SQLite 短事务按提交顺序分配算法名和版本。查询和运行只使用数据库中已提交的记录；并发运行请为每次调用指定不同的 `-o` 目录。
 
-编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。
+已有数据库记录仍可使用旧布局中的产物；首次打开旧工作区时会导入 `.pureccl/algorithms/` 下已有的 `manifest.json`。旧布局中位于工作区根目录的算法产物不自动迁移，可重新上传源码。运行记录写入 `runs` 表。
+
+编译失败时不会入库，错误信息会输出到 `stderr`（包含编译报错日志），程序返回 `1`。请求正常失败时清理本次上传的文件。进程被强制终止时可能留下临时目录或未提交的 revision，这些产物不会被查询或运行选中。
 
 如果上传的算法名在工作区中已存在，会自动追加后缀生成新名称，例如 `ring_all_reduce` 已存在时，下次上传得到 `ring_all_reduce(1)`，再次重复得到 `ring_all_reduce(2)`，并在输出信息的 `algorithm=` 字段返回实际入库名称；触发自动重命名时，控制台还会输出类似提示：
 

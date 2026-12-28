@@ -24,14 +24,14 @@
   /tmp/pureccl_ring -i examples/input/input1.json -o /tmp/out_dir
   ```
   `examples/algorithm/ring_allreduce.cpp` 是没有 `main` 的示例算法，支持 `allreduce` / `reducescatter` / `allgather`（含 `reduce_scatter`、`all_gather` 别名）。
-- `upload` 同名默认自动改名为 `name(1)`；加 `-u/--update` 则保留原名并追加 `v2`、`v3`（README 尚未记录该参数）。`run` 省略 `-v` 时选最新 `vN`。
+- `upload` 同名默认自动改名为 `name(1)`；加 `-u/--update` 则保留原名并追加 `v2`、`v3`。名称和版本号由 SQLite 短事务分配。`run` 省略 `-v` 时选最新 `vN`。
 - 上传命令不再接收 `-c`；算法文件须在目标类定义后通过 `PURECCL_REGISTER_ALGORITHM(ClassName);` 注册唯一入口。
 
 ## 目录与产物
 
 - `src/`：算法版本管理器（`main.cpp`、`AlgorithmVersionManager.*`、`SqliteMetadataStore.*`、`DockerSandbox.*`、`AlgorithmUtils.*`）。
 - `src/compile_common/`：框架编译单元（`CCLTypes.h`、`CCLBase.*`、`CCLRunner.*`、`load_input.*`、内层 `main.cpp`）。注意目录在 `src/` 下，不是仓库根的 `compile_common/`。
-- 管理器构建在项目的 `.pureccl/bin/algo_manager`。算法产物相对 `-w/--workspace`（默认 `.`）：源码副本在 `.pureccl/algorithms/<name>/vN/source/`，元数据在 `.pureccl/metadata.db`，编译缓存和日志在 `.pureccl/build/algorithms/<name>/vN/`，runner 在 `.pureccl/bin/algorithms/<name>/vN/runner`。运行输出由 `-o` 指定。
+- 管理器构建在项目的 `.pureccl/bin/algo_manager`。算法产物相对 `-w/--workspace`（默认 `.`）：每次上传在 `.pureccl/staging/<uid>/build/` 编译，成功后源码、编译缓存、日志和 runner 一起发布到 `.pureccl/bin/algorithms/revisions/<uid>/`，再写入 `.pureccl/metadata.db`。旧版本仍从数据库记录的原路径读取。并发运行使用独立的 `-o` 目录。
 
 ## 算法 API 与易错点
 

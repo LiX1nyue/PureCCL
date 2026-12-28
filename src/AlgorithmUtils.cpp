@@ -1,16 +1,19 @@
 #include "AlgorithmUtils.h"
 
 #include <array>
+#include <cerrno>
 #include <cctype>
 #include <cstdint>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <random>
 #include <sstream>
 #include <system_error>
 
 #include <fcntl.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -154,7 +157,11 @@ int ParseVersionNumber(const std::string& name)
         if (!std::isdigit(static_cast<unsigned char>(name[i]))) {
             return 0;
         }
-        value = value * 10 + (name[i] - '0');
+        const int digit = name[i] - '0';
+        if (value > (std::numeric_limits<int>::max() - digit) / 10) {
+            return 0;
+        }
+        value = value * 10 + digit;
     }
     return value;
 }
@@ -198,31 +205,27 @@ std::string CurrentUtcTimestamp()
     return out.str();
 }
 
-std::string GenerateUid(const std::unordered_set<std::string>& used_uids)
+std::string GenerateUid()
 {
-    static std::mt19937_64 generator(std::random_device{}());
+    thread_local std::random_device generator;
     static const char kHexDigits[] = "0123456789abcdef";
 
-    while (true) {
-        std::string uid;
-        uid.reserve(36);
-        for (int i = 0; i < 16; ++i) {
-            if (i == 4 || i == 6 || i == 8 || i == 10) {
-                uid.push_back('-');
-            }
-            uint8_t byte = static_cast<uint8_t>(generator() & 0xff);
-            if (i == 6) {
-                byte = static_cast<uint8_t>((byte & 0x0f) | 0x40);  // UUID version 4
-            } else if (i == 8) {
-                byte = static_cast<uint8_t>((byte & 0x3f) | 0x80);  // UUID variant
-            }
-            uid.push_back(kHexDigits[byte >> 4]);
-            uid.push_back(kHexDigits[byte & 0x0f]);
+    std::string uid;
+    uid.reserve(36);
+    for (int i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10) {
+            uid.push_back('-');
         }
-        if (used_uids.find(uid) == used_uids.end()) {
-            return uid;
+        uint8_t byte = static_cast<uint8_t>(generator() & 0xff);
+        if (i == 6) {
+            byte = static_cast<uint8_t>((byte & 0x0f) | 0x40);  // UUID version 4
+        } else if (i == 8) {
+            byte = static_cast<uint8_t>((byte & 0x3f) | 0x80);  // UUID variant
         }
+        uid.push_back(kHexDigits[byte >> 4]);
+        uid.push_back(kHexDigits[byte & 0x0f]);
     }
+    return uid;
 }
 
 bool ComputeFileSha256(const std::filesystem::path& file_path, std::string& digest)
@@ -264,35 +267,40 @@ bool RunCommand(const std::vector<std::string>& args,
         log << '\n';
     }
 
-    const int fd = ::open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd < 0) {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (const std::string& arg : args) {
+        argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    argv.push_back(nullptr);
+
+    // Launch safely when other upload/run threads are active in this process.
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
         return false;
     }
-
-    const pid_t pid = ::fork();
-    if (pid == 0) {
-        ::dup2(fd, STDOUT_FILENO);
-        ::dup2(fd, STDERR_FILENO);
-        ::close(fd);
-
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 1);
-        for (const std::string& arg : args) {
-            argv.push_back(const_cast<char*>(arg.c_str()));
-        }
-        argv.push_back(nullptr);
-        ::execvp(argv[0], argv.data());
-        ::_exit(127);
+    pid_t pid = 0;
+    int rc = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log_path.c_str(),
+                                             O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (rc == 0) {
+        rc = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
     }
-
-    ::close(fd);
-    if (pid < 0) {
+    if (rc == 0) {
+        rc = posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    if (rc != 0) {
+        std::ofstream log(log_path, std::ios::out | std::ios::app);
+        log << "failed to launch command: " << std::system_category().message(rc) << '\n';
         return false;
     }
 
     int status = 0;
-    ::waitpid(pid, &status, 0);
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    pid_t waited;
+    do {
+        waited = ::waitpid(pid, &status, 0);
+    } while (waited == -1 && errno == EINTR);
+    return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 std::string ReadTextFile(const std::filesystem::path& path)

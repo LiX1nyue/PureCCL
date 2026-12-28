@@ -12,13 +12,12 @@ std::string RunImage();
 // 在编译容器中编译算法源码：
 //   - 将源码复制到 <build_dir>/source；
 //   - 只读挂载 compile_common，仅允许写 build_dir；
-//   - 编译产物先写入 <build_dir>/runner，成功后再复制到 binary_output。
+//   - 编译产物写入调用方独占的 <build_dir>/runner。
 bool CompileSourceToBinary(
     const std::filesystem::path& source_file,
     const std::filesystem::path& build_dir,
     const std::filesystem::path& compile_common_dir,
-    const std::filesystem::path& log_path,
-    const std::filesystem::path& binary_output);
+    const std::filesystem::path& log_path);
 
 // 在运行容器中执行算法二进制：
 //   - runner 和 input 只读挂载到 /sandbox；

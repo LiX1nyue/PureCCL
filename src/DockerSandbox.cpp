@@ -92,15 +92,12 @@ bool CompileSourceToBinary(
     const std::filesystem::path& source_file,
     const std::filesystem::path& build_dir,
     const std::filesystem::path& compile_common_dir,
-    const std::filesystem::path& log_path,
-    const std::filesystem::path& binary_output)
+    const std::filesystem::path& log_path)
 {
     const std::filesystem::path build_source_dir = build_dir / "source";
     const std::filesystem::path obj_dir = build_dir / "obj";
 
     std::error_code ec;
-    std::filesystem::remove_all(build_dir, ec);
-    ec.clear();
     std::filesystem::create_directories(build_source_dir, ec);
     if (ec) {
         AppendLog(log_path, "failed to create build source directory: " + ec.message());
@@ -171,30 +168,12 @@ bool CompileSourceToBinary(
     if (!RunCommand(args, log_path)) {
         return false;
     }
-    if (!std::filesystem::exists(build_runner, ec)) {
+    if (!std::filesystem::is_regular_file(build_runner, ec)) {
         AppendLog(log_path, "compile finished without producing runner binary");
         return false;
     }
 
-    std::filesystem::create_directories(binary_output.parent_path(), ec);
-    if (ec) {
-        AppendLog(log_path, "failed to create binary output directory: " + ec.message());
-        return false;
-    }
-    std::filesystem::copy_file(build_runner,
-                               binary_output,
-                               std::filesystem::copy_options::overwrite_existing,
-                               ec);
-    if (ec) {
-        AppendLog(log_path, "failed to copy runner binary: " + ec.message());
-        return false;
-    }
-    const std::filesystem::perms perms =
-        std::filesystem::status(build_runner, ec).permissions();
-    if (!ec) {
-        std::filesystem::permissions(binary_output, perms, std::filesystem::perm_options::replace, ec);
-    }
-    return !ec;
+    return true;
 }
 
 bool RunAlgorithmBinary(

@@ -2,7 +2,6 @@
 
 #include <filesystem>
 #include <string>
-#include <unordered_set>
 #include <vector>
 
 namespace algorithm_utils {
@@ -16,8 +15,8 @@ std::string JsonEscape(const std::string& value);
 // 返回当前 UTC 时间的 ISO 8601 字符串，例如 2026-12-21T11:40:00Z。
 std::string CurrentUtcTimestamp();
 
-// 生成 UUID v4 字符串，避免与 used_uids 中已有 UID 重复。
-std::string GenerateUid(const std::unordered_set<std::string>& used_uids);
+// 生成 UUID v4 字符串；调用方通过独占目录及数据库约束防止冲突。
+std::string GenerateUid();
 
 // 计算文件的 SHA-256 十六进制摘要。
 bool ComputeFileSha256(const std::filesystem::path& file_path, std::string& digest);

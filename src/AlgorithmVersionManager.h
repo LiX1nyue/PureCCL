@@ -24,7 +24,7 @@ class AlgorithmVersionManager {
 public:
     // workspace_root 为仓库根目录，默认使用当前目录。
     // 入库目录结构：
-    //   .pureccl/algorithms/<algorithm>/<version>/source/<source_file_name>
+    //   .pureccl/bin/algorithms/revisions/<uid>/source/<source_file_name>
     explicit AlgorithmVersionManager(std::string workspace_root = ".");
 
     // 先编译指定位置的算法源码：复制到编译区域并生成二进制文件；
@@ -43,6 +43,12 @@ public:
 
     // 查询所有已入库算法版本的名字、版本号和 UID。
     bool ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const;
+
+    // 查询已提交版本的源码绝对路径；version 为空时选择最新版本。
+    bool GetAlgorithmSourcePath(const std::string& algorithm_name,
+                                const std::string& version,
+                                std::string& source_path,
+                                std::string& error) const;
 
     // 运行已入库算法：根据 algorithm_name + version 定位二进制；
     // version 为空时默认选择最新版本。读取 input_file 并将 flows CSV 落盘到 output_dir。
