@@ -53,10 +53,6 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS metadata_migrations (
-    name TEXT PRIMARY KEY
-);
-
 CREATE INDEX IF NOT EXISTS idx_algorithm_versions_algorithm_id
     ON algorithm_versions(algorithm_id);
 CREATE INDEX IF NOT EXISTS idx_runs_algorithm_version
@@ -190,14 +186,6 @@ const char* kInsertVersionSql =
     "binary_path, build_log, built_at"
     ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
-const char* kInsertOrIgnoreVersionSql =
-    "INSERT OR IGNORE INTO algorithm_versions ("
-    "algorithm_id, uid, version, class_name, status, "
-    "source_file, source_path, original_path, source_size, source_sha256, "
-    "ingested_at, created_at, build_status, compiler, compile_common, "
-    "binary_path, build_log, built_at"
-    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
-
 } // namespace
 
 SqliteMetadataStore::SqliteMetadataStore(std::filesystem::path database_path)
@@ -306,13 +294,9 @@ bool SqliteMetadataStore::GetOrCreateAlgorithmId(
 bool SqliteMetadataStore::WriteVersion(
     const AlgorithmVersionMetadata& version,
     int64_t algorithm_id,
-    bool ignore_conflicts,
     std::string& error) const
 {
-    Statement statement(db_,
-                        ignore_conflicts ? kInsertOrIgnoreVersionSql
-                                         : kInsertVersionSql,
-                        error);
+    Statement statement(db_, kInsertVersionSql, error);
     if (!statement.Valid() ||
         !BindVersionFields(statement, version, algorithm_id, error) ||
         !statement.StepDone(error)) {
@@ -350,9 +334,7 @@ bool SqliteMetadataStore::AssignVersion(
 
     Statement latest(db_,
                      "SELECT COALESCE(MAX(CAST(SUBSTR(version, 2) AS INTEGER)), 0) "
-                     "FROM algorithm_versions WHERE algorithm_id = ? "
-                     "AND version GLOB 'v[0-9]*' "
-                     "AND SUBSTR(version, 2) NOT GLOB '*[^0-9]*';", error);
+                     "FROM algorithm_versions WHERE algorithm_id = ?;", error);
     if (!latest.Valid() || !latest.BindInt64(1, version.algorithm_id, error) ||
         latest.Step(error) != SQLITE_ROW) {
         return false;
@@ -381,7 +363,7 @@ bool SqliteMetadataStore::SaveNextVersion(
         error.clear();
         if (Exec("BEGIN IMMEDIATE;", error) &&
             AssignVersion(candidate, update, error) &&
-            WriteVersion(candidate, candidate.algorithm_id, false, error) &&
+            WriteVersion(candidate, candidate.algorithm_id, error) &&
             Exec("COMMIT;", error)) {
             version = std::move(candidate);
             return true;
@@ -407,69 +389,6 @@ bool SqliteMetadataStore::SaveNextVersion(
     error = "metadata database is busy after " + std::to_string(kMaxAttempts) +
             " attempts: " + error;
     return false;
-}
-
-bool SqliteMetadataStore::NeedsLegacyImport(bool& needed, std::string& error) const
-{
-    if (db_ == nullptr) {
-        error = "metadata database is not open";
-        return false;
-    }
-    Statement statement(db_,
-                        "SELECT 1 FROM metadata_migrations WHERE name = 'legacy_manifests';",
-                        error);
-    if (!statement.Valid()) {
-        return false;
-    }
-    const int rc = statement.Step(error);
-    needed = rc == SQLITE_DONE;
-    return rc == SQLITE_ROW || rc == SQLITE_DONE;
-}
-
-bool SqliteMetadataStore::ImportLegacyVersions(
-    const std::vector<AlgorithmVersionMetadata>& versions,
-    std::string& error) const
-{
-    if (db_ == nullptr) {
-        error = "metadata database is not open";
-        return false;
-    }
-    if (!Exec("BEGIN IMMEDIATE;", error)) {
-        return false;
-    }
-
-    auto rollback = [&]() {
-        std::string ignored;
-        Exec("ROLLBACK;", ignored);
-    };
-
-    // Another process may have imported the same manifests while we scanned them.
-    bool needed = false;
-    if (!NeedsLegacyImport(needed, error)) {
-        rollback();
-        return false;
-    }
-    if (needed) {
-        for (const AlgorithmVersionMetadata& version : versions) {
-            int64_t algorithm_id = 0;
-            if (!GetOrCreateAlgorithmId(version.algorithm_name, version.created_at,
-                                        algorithm_id, error) ||
-                !WriteVersion(version, algorithm_id, true, error)) {
-                rollback();
-                return false;
-            }
-        }
-        if (!Exec("INSERT INTO metadata_migrations(name) VALUES('legacy_manifests');", error)) {
-            rollback();
-            return false;
-        }
-    }
-
-    if (!Exec("COMMIT;", error)) {
-        rollback();
-        return false;
-    }
-    return true;
 }
 
 bool SqliteMetadataStore::ReadVersion(

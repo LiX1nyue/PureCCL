@@ -8,7 +8,7 @@
 struct sqlite3;
 struct sqlite3_stmt;
 
-// 算法版本的完整元数据。新版本的产物路径相对于 workspace。
+// 算法版本的完整元数据。产物路径相对于 workspace。
 struct AlgorithmVersionMetadata {
     int64_t id = 0;
     int64_t algorithm_id = 0;
@@ -58,12 +58,6 @@ public:
     // 创建数据库文件与表结构，并启用外键约束。
     bool Open(std::string& error);
 
-    bool NeedsLegacyImport(bool& needed, std::string& error) const;
-
-    // 首次打开旧工作区时导入 manifest；已存在的版本不覆盖。
-    bool ImportLegacyVersions(const std::vector<AlgorithmVersionMetadata>& versions,
-                              std::string& error) const;
-
     // 在一个写事务中分配算法名和下一个 vN，提交后返回实际名称和版本。
     bool SaveNextVersion(AlgorithmVersionMetadata& version,
                          bool update,
@@ -100,7 +94,6 @@ private:
                        std::string& error) const;
     bool WriteVersion(const AlgorithmVersionMetadata& version,
                       int64_t algorithm_id,
-                      bool ignore_conflicts,
                       std::string& error) const;
     bool ReadVersion(sqlite3_stmt* statement,
                      AlgorithmVersionMetadata& version) const;

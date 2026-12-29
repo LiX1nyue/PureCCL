@@ -31,7 +31,7 @@
 
 - `src/`：算法版本管理器（`main.cpp`、`AlgorithmVersionManager.*`、`SqliteMetadataStore.*`、`DockerSandbox.*`、`AlgorithmUtils.*`）。
 - `src/compile_common/`：框架编译单元（`CCLTypes.h`、`CCLBase.*`、`CCLRunner.*`、`load_input.*`、内层 `main.cpp`）。注意目录在 `src/` 下，不是仓库根的 `compile_common/`。
-- 管理器构建在项目的 `.pureccl/bin/algo_manager`。算法产物相对 `-w/--workspace`（默认 `.`）：每次上传在 `.pureccl/staging/<uid>/build/` 编译，成功后源码、编译缓存、日志和 runner 一起发布到 `.pureccl/bin/algorithms/revisions/<uid>/`，再写入 `.pureccl/metadata.db`。旧版本仍从数据库记录的原路径读取。并发运行使用独立的 `-o` 目录。
+- 管理器构建在项目的 `.pureccl/bin/algo_manager`。算法产物相对 `-w/--workspace`（默认 `.`）：每次上传在 `.pureccl/staging/<uid>/build/` 编译，成功后源码、编译缓存、日志和 runner 一起发布到 `.pureccl/bin/algorithms/revisions/<uid>/`，再写入 `.pureccl/metadata.db`。不读取或导入旧算法目录及 `manifest.json`。并发运行使用独立的 `-o` 目录。
 
 ## 算法 API 与易错点
 

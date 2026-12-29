@@ -2,14 +2,10 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <exception>
 #include <filesystem>
 #include <system_error>
 #include <utility>
 #include <vector>
-
-#include <boost/property_tree/json_parser.hpp>
-#include <boost/property_tree/ptree.hpp>
 
 #include "AlgorithmUtils.h"
 #include "DockerSandbox.h"
@@ -76,104 +72,6 @@ bool ResolveArtifact(const std::filesystem::path& path,
     return true;
 }
 
-bool ParseManifestVersion(const std::filesystem::path& manifest_path,
-                          AlgorithmVersionMetadata& metadata)
-{
-    try {
-        boost::property_tree::ptree root;
-        boost::property_tree::read_json(manifest_path.string(), root);
-
-        AlgorithmVersionMetadata parsed;
-        parsed.uid = root.get<std::string>("uid", "");
-        parsed.algorithm_name = root.get<std::string>("algorithm", "");
-        parsed.version = root.get<std::string>("version", "");
-        parsed.class_name = root.get<std::string>("class_name", "");
-        parsed.status = root.get<std::string>("status", "");
-        parsed.source_file = root.get<std::string>("source.file", "");
-        parsed.source_path = root.get<std::string>("source.path", "");
-        parsed.original_path = root.get<std::string>("source.original_path", "");
-        parsed.source_size = root.get<uint64_t>("source.size_bytes", 0);
-        parsed.source_sha256 = root.get<std::string>("source.sha256", "");
-        parsed.ingested_at = root.get<std::string>("source.ingested_at", "");
-        parsed.created_at = root.get<std::string>("created_at", "");
-        parsed.build_status = root.get<std::string>("build.status", "");
-        parsed.compiler = root.get<std::string>("build.compiler", "");
-        parsed.compile_common = root.get<std::string>("build.compile_common", "");
-        parsed.binary_path = root.get<std::string>("build.binary", "");
-        parsed.build_log = root.get<std::string>("build.log", "");
-        parsed.built_at = root.get<std::string>("build.built_at", "");
-
-        if (parsed.uid.empty() || parsed.algorithm_name.empty() ||
-            parsed.version.empty()) {
-            return false;
-        }
-        metadata = std::move(parsed);
-        return true;
-    } catch (const std::exception&) {
-        return false;
-    }
-}
-
-void CollectManifestVersions(
-    const std::filesystem::path& algorithms_root,
-    std::vector<AlgorithmVersionMetadata>& versions)
-{
-    if (!std::filesystem::exists(algorithms_root)) {
-        return;
-    }
-
-    for (const auto& algorithm_entry : std::filesystem::directory_iterator(algorithms_root)) {
-        if (!algorithm_entry.is_directory()) {
-            continue;
-        }
-        for (const auto& version_entry :
-             std::filesystem::directory_iterator(algorithm_entry.path())) {
-            if (!version_entry.is_directory()) {
-                continue;
-            }
-            const std::filesystem::path manifest_path =
-                version_entry.path() / "manifest.json";
-            if (!std::filesystem::exists(manifest_path)) {
-                continue;
-            }
-            AlgorithmVersionMetadata metadata;
-            if (ParseManifestVersion(manifest_path, metadata)) {
-                versions.push_back(std::move(metadata));
-            }
-        }
-    }
-}
-
-bool OpenMetadataStore(const std::filesystem::path& root,
-                       SqliteMetadataStore& store,
-                       std::string& error)
-{
-    if (!store.Open(error)) {
-        return false;
-    }
-
-    bool needs_import = false;
-    if (!store.NeedsLegacyImport(needs_import, error)) {
-        return false;
-    }
-    if (!needs_import) {
-        return true;
-    }
-
-    std::vector<AlgorithmVersionMetadata> manifest_versions;
-    try {
-        CollectManifestVersions(root / kWorkArea / "algorithms", manifest_versions);
-    } catch (const std::filesystem::filesystem_error& ex) {
-        error = std::string("failed to scan legacy metadata: ") + ex.what();
-        return false;
-    }
-    if (!store.ImportLegacyVersions(manifest_versions, error)) {
-        error = "failed to import legacy metadata: " + error;
-        return false;
-    }
-    return true;
-}
-
 bool FindPublishedVersion(const SqliteMetadataStore& store,
                           const std::string& algorithm_name,
                           const std::string& version,
@@ -223,7 +121,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
 
     const std::filesystem::path root(workspace_root_);
     SqliteMetadataStore store(MetadataDatabasePath(root));
-    if (!OpenMetadataStore(root, store, compile_error)) {
+    if (!store.Open(compile_error)) {
         return false;
     }
 
@@ -302,7 +200,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     AlgorithmVersionMetadata metadata;
     metadata.uid = uid;
     metadata.algorithm_name = algorithm_name;
-    // 保留旧元数据字段；具体类名由各版本的源码声明。
+    // 具体类名由各版本的源码声明。
     metadata.class_name = "PureCCLAlgorithmRegistration::Type";
     metadata.status = "built";
     metadata.source_file = source_path.filename().string();
@@ -361,26 +259,17 @@ bool AlgorithmVersionManager::GetAlgorithmSourcePath(
     const std::filesystem::path root(workspace_root_);
     SqliteMetadataStore store(MetadataDatabasePath(root));
     AlgorithmVersionMetadata selected;
-    if (!OpenMetadataStore(root, store, error) ||
+    if (!store.Open(error) ||
         !FindPublishedVersion(store, algorithm_name, version, selected, error)) {
         return false;
     }
 
     const std::filesystem::path stored_path(selected.source_path);
-    const std::filesystem::path legacy_root = root / kWorkArea / "algorithms";
     const std::filesystem::path revisions_root =
         root / kWorkArea / "bin" / "algorithms" / kRevisions;
     std::filesystem::path resolved;
-    // 旧记录中的 source/... 相对于该算法版本目录；新记录相对于 workspace。
-    if (!stored_path.empty() && *stored_path.begin() == "source") {
-        const std::filesystem::path legacy_version =
-            legacy_root / selected.algorithm_name / selected.version;
-        ResolveArtifact(legacy_version / stored_path, legacy_root, resolved);
-    } else if (!stored_path.empty() &&
-               !ResolveArtifact(root / stored_path, revisions_root, resolved)) {
-        ResolveArtifact(root / stored_path, legacy_root, resolved);
-    }
-    if (resolved.empty()) {
+    if (stored_path.empty() ||
+        !ResolveArtifact(root / stored_path, revisions_root, resolved)) {
         error = "algorithm source is missing or outside the repository: " +
                 algorithm_name + " " + selected.version;
         return false;
@@ -410,7 +299,7 @@ bool AlgorithmVersionManager::RunAlgorithm(
     std::error_code ec;
 
     SqliteMetadataStore store(MetadataDatabasePath(root));
-    if (!OpenMetadataStore(root, store, error)) {
+    if (!store.Open(error)) {
         return false;
     }
 
@@ -431,10 +320,12 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
-    // 限制元数据中的二进制只能位于 workspace/.pureccl/bin/algorithms 下。
+    // 限制二进制只能位于当前工作区的 revision 产物目录下。
+    const std::filesystem::path revisions_root =
+        root / kWorkArea / "bin" / "algorithms" / kRevisions;
     std::filesystem::path runner_path;
-    if (!ResolveArtifact(stored_runner, root / kWorkArea / "bin" / "algorithms", runner_path)) {
-        error = "algorithm binary path escapes .pureccl/bin/algorithms: " +
+    if (!ResolveArtifact(stored_runner, revisions_root, runner_path)) {
+        error = "algorithm binary path escapes .pureccl/bin/algorithms/revisions: " +
                 stored_runner.string();
         return false;
     }
@@ -489,7 +380,7 @@ bool AlgorithmVersionManager::ListAlgorithms(std::vector<AlgorithmSummary>& algo
     const std::filesystem::path root(workspace_root_);
     SqliteMetadataStore store(MetadataDatabasePath(root));
     std::string db_error;
-    if (!OpenMetadataStore(root, store, db_error)) {
+    if (!store.Open(db_error)) {
         return false;
     }
 
