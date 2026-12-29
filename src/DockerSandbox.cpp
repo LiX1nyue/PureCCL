@@ -18,10 +18,10 @@ namespace {
 using algorithm_utils::AbsolutePath;
 using algorithm_utils::RunCommand;
 
-std::string ImageFromEnv(const char* env_name, const std::string& default_image)
+std::string EnvOrDefault(const char* env_name, const std::string& default_value)
 {
     const char* value = std::getenv(env_name);
-    return (value != nullptr && *value != '\0') ? std::string(value) : default_image;
+    return (value != nullptr && *value != '\0') ? std::string(value) : default_value;
 }
 
 std::string CurrentUser()
@@ -80,12 +80,12 @@ namespace docker_sandbox {
 
 std::string CompileImage()
 {
-    return ImageFromEnv("PURECCL_COMPILE_IMAGE", "pureccl-compile:ubuntu24.04");
+    return EnvOrDefault("PURECCL_COMPILE_IMAGE", "pureccl-compile:ubuntu24.04");
 }
 
 std::string RunImage()
 {
-    return ImageFromEnv("PURECCL_RUN_IMAGE", "pureccl-run:ubuntu24.04");
+    return EnvOrDefault("PURECCL_RUN_IMAGE", "pureccl-run:ubuntu24.04");
 }
 
 bool CompileSourceToBinary(
@@ -224,8 +224,8 @@ bool RunAlgorithmBinary(
     std::vector<std::string> args = BaseDockerArgs("64m");
     args.insert(args.end(), {
         "--pids-limit", "128",
-        "--memory", "512m",
-        "--cpus", "1",
+        "--memory", EnvOrDefault("PURECCL_RUN_MEMORY", "2g"),
+        "--cpus", EnvOrDefault("PURECCL_RUN_CPUS", "1"),
         "-v", abs_sandbox_dir.string() + ":/sandbox:ro",
         "-v", abs_output_dir.string() + ":/output:rw",
         RunImage(),

@@ -300,7 +300,28 @@ bool RunCommand(const std::vector<std::string>& args,
     do {
         waited = ::waitpid(pid, &status, 0);
     } while (waited == -1 && errno == EINTR);
-    return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (waited != pid) {
+        std::ofstream log(log_path, std::ios::out | std::ios::app);
+        log << "failed to wait for command\n";
+        return false;
+    }
+    if (WIFEXITED(status)) {
+        const int exit_code = WEXITSTATUS(status);
+        if (exit_code != 0) {
+            std::ofstream log(log_path, std::ios::out | std::ios::app);
+            log << "command exited with code " << exit_code << '\n';
+            return false;
+        }
+        return true;
+    }
+    if (WIFSIGNALED(status)) {
+        std::ofstream log(log_path, std::ios::out | std::ios::app);
+        log << "command terminated by signal " << WTERMSIG(status) << '\n';
+        return false;
+    }
+    std::ofstream log(log_path, std::ios::out | std::ios::app);
+    log << "command terminated abnormally\n";
+    return false;
 }
 
 std::string ReadTextFile(const std::filesystem::path& path)
