@@ -1,4 +1,4 @@
-#include "AlgorithmVersionManager.h"
+#include "AlgorithmManager.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -15,7 +15,6 @@ using algorithm_utils::AbsolutePath;
 using algorithm_utils::ComputeFileSha256;
 using algorithm_utils::CurrentUtcTimestamp;
 using algorithm_utils::GenerateUid;
-using algorithm_utils::ParseVersionNumber;
 using algorithm_utils::ReadTextFile;
 
 namespace {
@@ -72,46 +71,53 @@ bool ResolveArtifact(const std::filesystem::path& path,
     return true;
 }
 
-bool FindPublishedVersion(const SqliteMetadataStore& store,
-                          const std::string& algorithm_name,
-                          const std::string& version,
-                          AlgorithmVersionMetadata& selected,
-                          std::string& error)
+bool FindPublishedAlgorithm(const SqliteMetadataStore& store,
+                            const std::string& algorithm_name,
+                            AlgorithmMetadata& selected,
+                            std::string& error)
 {
     bool found = false;
-    const bool queried = version.empty()
-        ? store.FindLatestVersion(algorithm_name, selected, found, error)
-        : store.FindVersion(algorithm_name, version, selected, found, error);
-    if (!queried) {
+    if (!store.FindAlgorithm(algorithm_name, selected, found, error)) {
         error = "failed to query metadata: " + error;
         return false;
     }
     if (!found) {
-        error = version.empty() ? "no available algorithm version for " + algorithm_name
-                                : "algorithm version not found: " + algorithm_name + " " + version;
+        error = "algorithm not found: " + algorithm_name;
     }
     return found;
 }
 
+bool ValidateUploadName(const std::string& algorithm_name, std::string& error)
+{
+    if (!IsValidPathComponent(algorithm_name)) {
+        error = "invalid algorithm name";
+        return false;
+    }
+    if (algorithm_name.size() > algorithm_utils::kMaxAlgorithmBaseLength) {
+        error = "algorithm name is too long (max " +
+                std::to_string(algorithm_utils::kMaxAlgorithmBaseLength) + " characters)";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
-AlgorithmVersionManager::AlgorithmVersionManager(std::string workspace_root)
+AlgorithmManager::AlgorithmManager(std::string workspace_root)
     : workspace_root_(std::move(workspace_root))
 {
 }
 
-bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
+bool AlgorithmManager::CompileAndMoveAlgorithmIntoRepository(
     const std::string& source_file,
     const std::string& algorithm_name,
     const std::string& compile_common_dir,
-    AlgorithmVersionInfo& result,
-    std::string& compile_error,
-    bool update) const
+    AlgorithmInfo& result,
+    std::string& compile_error) const
 {
     compile_error.clear();
     result = {};
-    if (!IsValidPathComponent(algorithm_name)) {
-        compile_error = "invalid algorithm name";
+    if (!ValidateUploadName(algorithm_name, compile_error)) {
         return false;
     }
     if (!std::filesystem::exists(source_file)) {
@@ -197,10 +203,10 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     const std::string timestamp = CurrentUtcTimestamp();
     const std::filesystem::path revision_rel = revisions_rel / uid;
 
-    AlgorithmVersionMetadata metadata;
+    AlgorithmMetadata metadata;
     metadata.uid = uid;
     metadata.algorithm_name = algorithm_name;
-    // 具体类名由各版本的源码声明。
+    // 具体类名由算法源码声明。
     metadata.class_name = "PureCCLAlgorithmRegistration::Type";
     metadata.status = "built";
     metadata.source_file = source_path.filename().string();
@@ -226,7 +232,7 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
     }
     ScopedDirectoryCleanup revision{std::move(revision_path)};
     std::string db_error;
-    if (!store.SaveNextVersion(metadata, update, db_error)) {
+    if (!store.SaveAlgorithm(metadata, db_error)) {
         compile_error = "failed to save metadata to sqlite: " + db_error;
         return false;
     }
@@ -234,33 +240,28 @@ bool AlgorithmVersionManager::CompileAndMoveAlgorithmIntoRepository(
 
     result.uid = uid;
     result.algorithm_name = metadata.algorithm_name;
-    result.version = metadata.version;
     result.source_path = (root / metadata.source_path).lexically_normal().string();
-    if (metadata.algorithm_name != algorithm_name) {
-        result.renamed_from = algorithm_name;
-    }
     return true;
 }
 
-bool AlgorithmVersionManager::GetAlgorithmSourcePath(
+bool AlgorithmManager::GetAlgorithmSourcePath(
     const std::string& algorithm_name,
-    const std::string& version,
     std::string& source_path,
     std::string& error) const
 {
     source_path.clear();
     error.clear();
     if (!IsValidPathComponent(algorithm_name) ||
-        (!version.empty() && !IsValidPathComponent(version))) {
-        error = "invalid algorithm name or version";
+        algorithm_name.size() > algorithm_utils::kMaxAlgorithmNameLength) {
+        error = "invalid algorithm name";
         return false;
     }
 
     const std::filesystem::path root(workspace_root_);
     SqliteMetadataStore store(MetadataDatabasePath(root));
-    AlgorithmVersionMetadata selected;
+    AlgorithmMetadata selected;
     if (!store.Open(error) ||
-        !FindPublishedVersion(store, algorithm_name, version, selected, error)) {
+        !FindPublishedAlgorithm(store, algorithm_name, selected, error)) {
         return false;
     }
 
@@ -271,29 +272,25 @@ bool AlgorithmVersionManager::GetAlgorithmSourcePath(
     if (stored_path.empty() ||
         !ResolveArtifact(root / stored_path, revisions_root, resolved)) {
         error = "algorithm source is missing or outside the repository: " +
-                algorithm_name + " " + selected.version;
+                algorithm_name;
         return false;
     }
     source_path = resolved.string();
     return true;
 }
 
-bool AlgorithmVersionManager::RunAlgorithm(
+bool AlgorithmManager::RunAlgorithm(
     const std::string& input_file,
     const std::string& output_dir,
     const std::string& algorithm_name,
-    const std::string& version,
     bool enable_buffer,
     uint64_t buffer_size,
     std::string& error) const
 {
     error.clear();
-    if (!IsValidPathComponent(algorithm_name)) {
+    if (!IsValidPathComponent(algorithm_name) ||
+        algorithm_name.size() > algorithm_utils::kMaxAlgorithmNameLength) {
         error = "invalid algorithm name";
-        return false;
-    }
-    if (!version.empty() && !IsValidPathComponent(version)) {
-        error = "invalid version";
         return false;
     }
 
@@ -305,14 +302,13 @@ bool AlgorithmVersionManager::RunAlgorithm(
         return false;
     }
 
-    // 从 SQLite 元数据中查找指定版本；未指定时选择最新 vN 版本。
-    AlgorithmVersionMetadata selected;
-    if (!FindPublishedVersion(store, algorithm_name, version, selected, error)) {
+    AlgorithmMetadata selected;
+    if (!FindPublishedAlgorithm(store, algorithm_name, selected, error)) {
         return false;
     }
 
     if (selected.build_status != "built" || selected.binary_path.empty()) {
-        error = "algorithm is not built: " + algorithm_name + " " + selected.version;
+        error = "algorithm is not built: " + algorithm_name;
         return false;
     }
 
@@ -362,7 +358,6 @@ bool AlgorithmVersionManager::RunAlgorithm(
 
     AlgorithmRunRecord run;
     run.algorithm_name = algorithm_name;
-    run.version = selected.version;
     run.uid = selected.uid;
     run.input_file = input_file;
     run.output_dir = abs_output_dir.string();
@@ -377,7 +372,7 @@ bool AlgorithmVersionManager::RunAlgorithm(
     return run_ok;
 }
 
-bool AlgorithmVersionManager::ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const
+bool AlgorithmManager::ListAlgorithms(std::vector<AlgorithmSummary>& algorithms) const
 {
     algorithms.clear();
 
@@ -388,30 +383,21 @@ bool AlgorithmVersionManager::ListAlgorithms(std::vector<AlgorithmSummary>& algo
         return false;
     }
 
-    std::vector<AlgorithmVersionMetadata> versions;
-    if (!store.ListVersions(versions, db_error)) {
+    std::vector<AlgorithmMetadata> metadata;
+    if (!store.ListAlgorithms(metadata, db_error)) {
         return false;
     }
-    algorithms.reserve(versions.size());
-    for (const AlgorithmVersionMetadata& version : versions) {
+    algorithms.reserve(metadata.size());
+    for (const AlgorithmMetadata& item : metadata) {
         AlgorithmSummary summary;
-        summary.uid = version.uid;
-        summary.algorithm_name = version.algorithm_name;
-        summary.version = version.version;
+        summary.uid = item.uid;
+        summary.algorithm_name = item.algorithm_name;
         algorithms.push_back(std::move(summary));
     }
 
     std::sort(algorithms.begin(), algorithms.end(),
               [](const AlgorithmSummary& lhs, const AlgorithmSummary& rhs) {
-                  if (lhs.algorithm_name != rhs.algorithm_name) {
-                      return lhs.algorithm_name < rhs.algorithm_name;
-                  }
-                  const int lhs_version = ParseVersionNumber(lhs.version);
-                  const int rhs_version = ParseVersionNumber(rhs.version);
-                  if (lhs_version != rhs_version) {
-                      return lhs_version < rhs_version;
-                  }
-                  return lhs.version < rhs.version;
+                  return lhs.algorithm_name < rhs.algorithm_name;
               });
 
     return true;

@@ -147,23 +147,14 @@ private:
 
 namespace algorithm_utils {
 
-int ParseVersionNumber(const std::string& name)
+std::string LocalTimestamp()
 {
-    if (name.size() < 2 || name[0] != 'v') {
-        return 0;
-    }
-    int value = 0;
-    for (size_t i = 1; i < name.size(); ++i) {
-        if (!std::isdigit(static_cast<unsigned char>(name[i]))) {
-            return 0;
-        }
-        const int digit = name[i] - '0';
-        if (value > (std::numeric_limits<int>::max() - digit) / 10) {
-            return 0;
-        }
-        value = value * 10 + digit;
-    }
-    return value;
+    const std::time_t now = std::time(nullptr);
+    std::tm local_time{};
+    localtime_r(&now, &local_time);
+    char buffer[32] = {};
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%d_%H:%M:%S", &local_time);
+    return std::string(buffer);
 }
 
 std::string JsonEscape(const std::string& value)

@@ -1,13 +1,23 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 #include <vector>
 
 namespace algorithm_utils {
 
-// 解析 "vN" 版本目录名，非法返回 0。
-int ParseVersionNumber(const std::string& name);
+// 上传时原始算法名最多 120 个字符，随后自动追加 `_YYYY-MM-DD_HH:MM:SS`
+// （重名再追加 `(1)`~`(10)`）。
+inline constexpr std::size_t kAlgorithmNameTimestampSuffixLength = 1 + 19;
+inline constexpr std::size_t kAlgorithmNameDuplicateSuffixLength = 4;
+inline constexpr std::size_t kMaxAlgorithmBaseLength = 120;
+inline constexpr std::size_t kMaxAlgorithmNameLength =
+    kMaxAlgorithmBaseLength + kAlgorithmNameTimestampSuffixLength +
+    kAlgorithmNameDuplicateSuffixLength;
+
+// 返回本地时间戳 `YYYY-MM-DD_HH:MM:SS`。
+std::string LocalTimestamp();
 
 // 将字符串转义为合法的 JSON 字符串内容（不含外层引号）。
 std::string JsonEscape(const std::string& value);

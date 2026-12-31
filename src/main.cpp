@@ -1,15 +1,15 @@
 // main.cpp
-// 算法版本管理器入口。
+// 算法管理器入口。
 // 通过运行参数选择本次操作：
 //   run     : 运行算法
-//   upload  : 上传/管理算法
+//   upload  : 上传算法
 
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <string>
 
-#include "AlgorithmVersionManager.h"
+#include "AlgorithmManager.h"
 
 namespace {
 
@@ -17,7 +17,6 @@ struct RunOptions {
     std::string input_file;
     std::string output_dir;
     std::string algorithm_name;
-    std::string version;
     std::string workspace_root = ".";
     bool enable_buffer = false;
     uint64_t buffer_size = 0;
@@ -49,7 +48,6 @@ struct UploadOptions {
     std::string algorithm_name;
     std::string workspace_root = ".";
     std::string compile_common_dir = "src/compile_common";
-    bool update = false;
 };
 
 bool TakeValue(int argc, char* argv[], int& index, const std::string& arg, std::string& value)
@@ -99,10 +97,6 @@ int main(int argc, char* argv[])
                 return 2;
             }
             upload_options.algorithm_name = run_options.algorithm_name;
-        } else if (arg == "-v" || arg == "--version") {
-            if (!TakeValue(argc, argv, i, arg, run_options.version)) {
-                return 2;
-            }
         } else if (arg == "--enable-buffer") {
             run_options.enable_buffer = true;
         } else if (arg == "--buffer-size") {
@@ -117,7 +111,7 @@ int main(int argc, char* argv[])
             }
             run_options.buffer_size_set = true;
         }
-        // 上传/管理算法参数。
+        // 上传算法参数。
         else if (arg == "-f" || arg == "--file" || arg == "--source") {
             if (!TakeValue(argc, argv, i, arg, upload_options.source_file)) {
                 return 2;
@@ -132,8 +126,6 @@ int main(int argc, char* argv[])
             if (!TakeValue(argc, argv, i, arg, upload_options.compile_common_dir)) {
                 return 2;
             }
-        } else if (arg == "--update" || arg == "-u") {
-            upload_options.update = true;
         } else {
             std::cerr << "unknown argument: " << arg << '\n';
             return 2;
@@ -148,18 +140,17 @@ int main(int argc, char* argv[])
         if (run_options.input_file.empty() || run_options.output_dir.empty() ||
             run_options.algorithm_name.empty()) {
             std::cerr << "usage: " << argv[0]
-                      << " run -i <input.json> -o <output_dir> -n <algorithm> [-v <version>]"
+                      << " run -i <input.json> -o <output_dir> -n <algorithm>"
                       << " [-w <workspace_root>] [--enable-buffer]"
                       << " [--buffer-size <bytes>]\n";
             return 2;
         }
 
-        AlgorithmVersionManager manager(run_options.workspace_root);
+        AlgorithmManager manager(run_options.workspace_root);
         std::string error;
         if (!manager.RunAlgorithm(run_options.input_file,
                                   run_options.output_dir,
                                   run_options.algorithm_name,
-                                  run_options.version,
                                   run_options.enable_buffer,
                                   run_options.buffer_size,
                                   error)) {
@@ -168,8 +159,6 @@ int main(int argc, char* argv[])
         }
 
         std::cout << "run success: algorithm=" << run_options.algorithm_name
-                  << " version="
-                  << (run_options.version.empty() ? "latest" : run_options.version)
                   << " output=" << run_options.output_dir << '\n';
         return 0;
     }
@@ -178,34 +167,25 @@ int main(int argc, char* argv[])
         if (upload_options.source_file.empty() || upload_options.algorithm_name.empty()) {
             std::cerr << "usage: " << argv[0]
                       << " upload -f <source_file> -n <algorithm>"
-                      << " [-w <workspace_root>] [-p <compile_common_dir>]"
-                      << " [--update]\n";
+                      << " [-w <workspace_root>] [-p <compile_common_dir>]\n";
             return 2;
         }
 
-        AlgorithmVersionManager manager(upload_options.workspace_root);
-        AlgorithmVersionInfo info;
+        AlgorithmManager manager(upload_options.workspace_root);
+        AlgorithmInfo info;
         std::string compile_error;
         if (!manager.CompileAndMoveAlgorithmIntoRepository(
                 upload_options.source_file,
                 upload_options.algorithm_name,
                 upload_options.compile_common_dir,
                 info,
-                compile_error,
-                upload_options.update)) {
+                compile_error)) {
             std::cerr << "upload failed:\n" << compile_error << '\n';
             return 1;
         }
 
-        if (!info.renamed_from.empty()) {
-            std::cerr << "notice: algorithm name '" << info.renamed_from
-                      << "' already exists, renamed to '" << info.algorithm_name
-                      << "'\n";
-        }
-
         std::cout << "upload success:"
                   << " algorithm=" << info.algorithm_name
-                  << " version=" << info.version
                   << " uid=" << info.uid
                   << " source=" << info.source_path << '\n';
         return 0;

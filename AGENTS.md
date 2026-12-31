@@ -9,7 +9,7 @@
   ```bash
   mkdir -p .pureccl/bin
   g++ -std=c++17 -Wall -Wextra \
-    src/main.cpp src/AlgorithmVersionManager.cpp src/AlgorithmUtils.cpp \
+    src/main.cpp src/AlgorithmManager.cpp src/AlgorithmUtils.cpp \
     src/DockerSandbox.cpp src/SqliteMetadataStore.cpp -lsqlite3 -o .pureccl/bin/algo_manager
   ```
 - 手工验证内层算法二进制（必须只对 `main.cpp` 用 `-include`，其他框架 `.cpp` 不带 `-include`，与 `DockerSandbox.cpp` 一致）：
@@ -24,12 +24,12 @@
   /tmp/pureccl_ring -i examples/input/input1.json -o /tmp/out_dir
   ```
   `examples/algorithm/ring_allreduce.cpp` 是没有 `main` 的示例算法，支持 `allreduce` / `reducescatter` / `allgather`（含 `reduce_scatter`、`all_gather` 别名）。
-- `upload` 同名默认自动改名为 `name(1)`；加 `-u/--update` 则保留原名并追加 `v2`、`v3`。名称和版本号由 SQLite 短事务分配。`run` 省略 `-v` 时选最新 `vN`。
+- 无版本管理机制，一个名称对应一个算法。`upload` 自动把算法名改成 `name_YYYY-MM-DD_HH:MM:SS`（本地时间），仍重名时依次追加 `(1)`~`(10)`；原始名称最多 120 个字符，由 SQLite 短事务分配。`run` 只接收 `-n`，不再支持 `-v`；`upload` 不再支持 `-u`。
 - 上传命令不再接收 `-c`；算法文件须在目标类定义后通过 `PURECCL_REGISTER_ALGORITHM(ClassName);` 注册唯一入口。
 
 ## 目录与产物
 
-- `src/`：算法版本管理器（`main.cpp`、`AlgorithmVersionManager.*`、`SqliteMetadataStore.*`、`DockerSandbox.*`、`AlgorithmUtils.*`）。
+- `src/`：算法管理器（`main.cpp`、`AlgorithmManager.*`、`SqliteMetadataStore.*`、`DockerSandbox.*`、`AlgorithmUtils.*`）。
 - `src/compile_common/`：框架编译单元（`CCLTypes.h`、`CCLBase.*`、`CCLRunner.*`、`load_input.*`、内层 `main.cpp`）。注意目录在 `src/` 下，不是仓库根的 `compile_common/`。
 - 管理器构建在项目的 `.pureccl/bin/algo_manager`。算法产物相对 `-w/--workspace`（默认 `.`）：每次上传在 `.pureccl/staging/<uid>/build/` 编译，成功后源码、编译缓存、日志和 runner 一起发布到 `.pureccl/bin/algorithms/revisions/<uid>/`，再写入 `.pureccl/metadata.db`。不读取或导入旧算法目录及 `manifest.json`。并发运行使用独立的 `-o` 目录。
 

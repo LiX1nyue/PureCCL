@@ -25,7 +25,7 @@ docker run --rm \
     "$COMPILE_IMAGE" \
     g++ -std=c++17 -Wall -Wextra \
         src/main.cpp \
-        src/AlgorithmVersionManager.cpp \
+        src/AlgorithmManager.cpp \
         src/AlgorithmUtils.cpp \
         src/DockerSandbox.cpp \
         src/SqliteMetadataStore.cpp \
