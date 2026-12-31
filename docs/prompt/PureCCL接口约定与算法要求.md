@@ -13,13 +13,15 @@
 - 用 `Copy(task, src_rank, dst_rank, src_offset, dst_offset, data_size)` 覆盖目的区间；用同参数的 `Reduce` 将源区间归约到目的区间。二者取当前 `Run` 的 `task.data_type`，只有 `Reduce` 使用 `task.reduce_op`。偏移和长度均以字节计。同 rank 自动用本地操作，跨 rank 用远端写。显式远端读或同步等仍用 `ExucuteDataTransfer(request)`。
 - 三种接口均返回请求状态；若不是 `Status::kOk`，立即返回该状态。所有请求成功后执行 `return OutputFlowCSV() == 0 ? Status::kOk : Status::kError;`。不自行构造流矩阵或写 CSV。
 - 算法发现输入或自身前提错误时可调用 `ReportError(message)`：框架将消息打印到 stderr，并在该 op 的 CSV 同目录写入同 basename 的 `.log`。
+- 逻辑缓冲区由运行方决定是否开启和缓冲区大小，算法不能自行开启缓冲区，只能通过 `task.buffer_enabled` 判断当前是否开启；未开启时只能使用数据区 `[0, task.data_size)`。开启后每个 rank 的逻辑地址布局为：数据区 `[0, D)`、空洞 `[D, D + 1)`（不可访问）、缓冲区 `[D + 1, D + 1 + B)`，其中 `D = task.data_size`，`B = task.buffer_size`，`task.buffer_base = D + 1`。
+- 所有偏移均为逻辑绝对偏移；访问缓冲区时使用 `task.buffer_base + 相对偏移`。单条流的源、目的区间必须各自完整落在数据区或缓冲区之一，不能跨区或包含地址 `D`。
 
 ## 请求约定
 
 | 项目 | 算法应遵守的规则 |
 |---|---|
 | rank | 框架在进入 `Run` 前校验任务 rank 唯一且存在于拓扑中。数据请求使用 `task.rankIds` 中的全局 rank，不能把列表下标当作 rank。本地请求要求 `src_rank == dst_rank`。 |
-| 字节范围 | `src_offset`、`dst_offset`、`data_size` 均以字节计。数据请求长度大于零，源、目的区间均须落在 `[0, task.data_size)` 内。 |
+| 字节范围 | `src_offset`、`dst_offset`、`data_size` 均以字节计，数据请求长度大于零。未开启缓冲区时源、目的区间均须落在 `[0, task.data_size)` 内；开启缓冲区时，源、目的区间须各自完整落在数据区 `[0, task.data_size)` 或缓冲区 `[task.buffer_base, task.buffer_base + task.buffer_size)` 之一，不能跨区。 |
 | 元素与归约 | 对有类型的数据按元素边界切分，`GetElementSize(task.data_type)` 返回 0 表示类型未知。归约请求必须指定 `reduce_op`，支持 `sum`、`prod`、`min`、`max`。 |
 | 请求类型 | 显式设置 `request.type`。拷贝、读写生成 `TRANS_MEM`；本地或远端归约生成 `REDUCE`；`kSync` 生成 `SYNC_STREAM`；`kCustom` 不支持。 |
 | 执行顺序 | 新流依赖源、目的 rank 各自最近参与的流。仅先后提交两组请求不会自动形成全局屏障；无需手填 `deps` 或 `children`。 |
@@ -124,6 +126,11 @@ public:
     std::string data_type;
     std::string reduce_op;
     std::vector<uint32_t> rankIds;
+
+    // 逻辑缓冲区配置；未开启时 buffer_enabled=false。
+    bool buffer_enabled = false;
+    uint64_t buffer_base = 0;   // 开启时等于 data_size + 1
+    uint64_t buffer_size = 0;   // 开启时为缓冲区大小（字节）
 };
 
 struct FlowNode {
