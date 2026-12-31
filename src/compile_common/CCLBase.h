@@ -67,6 +67,9 @@ private:
     // 每个 rank 最近一条涉及的流在 flow_matrix_.flows 中的下标，用于连接依赖。
     mutable std::unordered_map<uint32_t, size_t> last_flow_index_by_rank_;
     mutable uint64_t task_data_size_ = 0;
+    mutable bool has_buffer_ = false;
+    mutable uint64_t buffer_base_ = 0;
+    mutable uint64_t buffer_size_ = 0;
     mutable std::unordered_set<uint32_t> allowed_ranks_;
     mutable uint64_t next_flow_id_ = 0;
 };

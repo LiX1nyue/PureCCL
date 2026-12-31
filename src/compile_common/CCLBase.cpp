@@ -103,6 +103,9 @@ bool CCLBase::SetTaskContext(const TopoContext& topology, const OpTask& task) co
 {
     allowed_ranks_.clear();
     task_data_size_ = 0;
+    has_buffer_ = false;
+    buffer_base_ = 0;
+    buffer_size_ = 0;
     for (uint32_t rank : task.rankIds) {
         RankCoordinate coordinate;
         if (!topology.GetRankCoordinate(rank, coordinate) || !allowed_ranks_.insert(rank).second) {
@@ -111,6 +114,9 @@ bool CCLBase::SetTaskContext(const TopoContext& topology, const OpTask& task) co
         }
     }
     task_data_size_ = task.data_size;
+    has_buffer_ = task.buffer_enabled;
+    buffer_base_ = task.buffer_base;
+    buffer_size_ = task.buffer_size;
     return !allowed_ranks_.empty();
 }
 
@@ -145,8 +151,24 @@ Status CCLBase::ExucuteDataTransfer(const Request& request) const
             request.dst_offset > std::numeric_limits<uint64_t>::max() - request.data_size) {
             return Status::kError;
         }
-        if (request.src_offset + request.data_size > task_data_size_ ||
-            request.dst_offset + request.data_size > task_data_size_) {
+        // 每个地址区间必须完整落在单一区域内；开启缓冲区时允许数据区与缓冲区
+        // 位于同一流的 src/dst 两侧，但不允许区间跨过空洞或区域边界。
+        const auto is_valid_range = [this](uint64_t offset, uint64_t len) {
+            if (offset <= task_data_size_ && len <= task_data_size_ - offset) {
+                return true;
+            }
+            const uint64_t max = std::numeric_limits<uint64_t>::max();
+            if (!has_buffer_ || buffer_size_ == 0 || task_data_size_ == max ||
+                buffer_base_ != task_data_size_ + 1 ||
+                buffer_size_ > max - buffer_base_) {
+                return false;
+            }
+            const uint64_t buffer_end = buffer_base_ + buffer_size_;
+            return offset >= buffer_base_ && offset <= buffer_end &&
+                   len <= buffer_end - offset;
+        };
+        if (!is_valid_range(request.src_offset, request.data_size) ||
+            !is_valid_range(request.dst_offset, request.data_size)) {
             return Status::kError;
         }
     }

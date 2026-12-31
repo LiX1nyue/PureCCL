@@ -184,8 +184,25 @@ notice: algorithm name 'ring_all_reduce' already exists, renamed to 'ring_all_re
 - `-o/--output`：flows CSV 输出目录（每个 op 生成一个 `op_<下标>_<op>.csv`）；
 - `-n/--name/--algorithm`：已入库算法名称；
 - `-v/--version`：可选版本号（`v1`、`v2`...），省略时选择最新版本；
-- `-w/--workspace`：工作区根目录，默认 `.`。
+- `-w/--workspace`：工作区根目录，默认 `.`；
+- `--enable-buffer`：开启逻辑缓冲区，默认关闭；不指定时行为与原有版本完全一致；
+- `--buffer-size <bytes>`：逻辑缓冲区大小（字节），必须和 `--enable-buffer` 一起使用；省略时每个 op 的缓冲区大小默认等于该 op 的 `data_size`，显式指定时对所有 op 使用同一大小。
 
 成功返回 `0`，失败时错误信息输出到 `stderr` 并返回 `1`。
 
 注意：当前 `upload` 和 `run` 默认通过 Docker 容器执行编译和运行，需要先执行 `./docker/build.sh` 构建镜像；运行时会自动在 `<output_dir>/run.log` 中记录容器执行命令和输出。
+
+## 逻辑缓冲区
+
+开启 `--enable-buffer` 后，每个 rank 的逻辑地址布局为：
+
+```text
+[0, D)             数据区，D = op 的 data_size
+[D, D + 1)         空洞，地址 D 不可访问
+[D + 1, D + 1 + B) 缓冲区，B = --buffer-size 指定的值，省略时 B = D
+```
+
+- 一条流（Request）的源地址区间和目标地址区间必须各自完整落在单一区域内，不能跨越空洞或区域边界；源和目标可以分别位于数据区和缓冲区（例如本地拷贝数据区到缓冲区，或跨 rank 写入对端缓冲区）。
+- flows CSV 格式不变，偏移仍为逻辑绝对偏移；缓冲区内的偏移位于 `[D + 1, D + 1 + B)`。
+- 算法通过 `task.buffer_enabled`、`task.buffer_base`（等于 `D + 1`）、`task.buffer_size` 使用缓冲区，`task.data_size` 仍为原始数据区大小 `D`；不使用缓冲区的算法在开启后输出不变。
+- 修改 `compile_common` 后，已有算法版本需要重新 `upload` 编译才能支持 `--enable-buffer`；关闭缓冲区时旧版本二进制仍可正常运行。

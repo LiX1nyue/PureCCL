@@ -283,6 +283,8 @@ bool AlgorithmVersionManager::RunAlgorithm(
     const std::string& output_dir,
     const std::string& algorithm_name,
     const std::string& version,
+    bool enable_buffer,
+    uint64_t buffer_size,
     std::string& error) const
 {
     error.clear();
@@ -348,7 +350,9 @@ bool AlgorithmVersionManager::RunAlgorithm(
     const bool run_ok = docker_sandbox::RunAlgorithmBinary(runner_path,
                                                            input_file,
                                                            abs_output_dir,
-                                                           log_path);
+                                                           log_path,
+                                                           enable_buffer,
+                                                           buffer_size);
     if (!run_ok) {
         error = ReadTextFile(log_path);
         if (error.empty()) {

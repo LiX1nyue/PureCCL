@@ -180,7 +180,9 @@ bool RunAlgorithmBinary(
     const std::filesystem::path& runner_path,
     const std::filesystem::path& input_file,
     const std::filesystem::path& output_dir,
-    const std::filesystem::path& log_path)
+    const std::filesystem::path& log_path,
+    bool enable_buffer,
+    uint64_t buffer_size)
 {
     const std::filesystem::path abs_runner = AbsolutePath(runner_path);
     const std::filesystem::path abs_input = AbsolutePath(input_file);
@@ -231,6 +233,13 @@ bool RunAlgorithmBinary(
         RunImage(),
         "/sandbox/runner", "-i", "/sandbox/input.json", "-o", "/output"
     });
+    if (enable_buffer) {
+        args.push_back("--enable-buffer");
+        if (buffer_size != 0) {
+            args.push_back("--buffer-size");
+            args.push_back(std::to_string(buffer_size));
+        }
+    }
 
     const bool ok = RunCommand(args, log_path);
     std::filesystem::remove_all(sandbox_dir, ec);

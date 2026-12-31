@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -52,12 +53,16 @@ public:
 
     // 运行已入库算法：根据 algorithm_name + version 定位二进制；
     // version 为空时默认选择最新版本。读取 input_file 并将 flows CSV 落盘到 output_dir。
+    // enable_buffer 为 true 时开启逻辑缓冲区；buffer_size 为 0 表示按各 op 的
+    // data_size 取默认值，非 0 时对所有 op 使用同一缓冲区大小（字节）。
     // 失败时通过 error 返回错误信息。
     bool RunAlgorithm(
         const std::string& input_file,
         const std::string& output_dir,
         const std::string& algorithm_name,
         const std::string& version,
+        bool enable_buffer,
+        uint64_t buffer_size,
         std::string& error) const;
 
     const std::string& GetWorkspaceRoot() const

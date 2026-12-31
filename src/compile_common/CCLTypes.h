@@ -88,6 +88,15 @@ public:
     std::string data_type;           // 数据类型，如 "int32"
     std::string reduce_op;           // 归约操作，如 "sum"
     std::vector<uint32_t> rankIds;   // 参与通信的 rank 列表
+
+    // 逻辑缓冲区配置：由内层入口根据 --enable-buffer / --buffer-size 填充，
+    // 不来自 input.json。开启时每个 rank 的逻辑地址布局为：
+    //   数据区 [0, data_size)，空洞 [data_size, data_size + 1)，
+    //   缓冲区 [buffer_base, buffer_base + buffer_size)，
+    // 其中 buffer_base = data_size + 1。单条流的 src/dst 区间各自不得跨越区域边界。
+    bool buffer_enabled = false;
+    uint64_t buffer_base = 0;
+    uint64_t buffer_size = 0;
 };
 
 // ---------------------------------------------------------------------------

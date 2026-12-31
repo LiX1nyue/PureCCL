@@ -4,7 +4,9 @@
 //   run     : 运行算法
 //   upload  : 上传/管理算法
 
+#include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 
 #include "AlgorithmVersionManager.h"
@@ -17,7 +19,30 @@ struct RunOptions {
     std::string algorithm_name;
     std::string version;
     std::string workspace_root = ".";
+    bool enable_buffer = false;
+    uint64_t buffer_size = 0;
+    bool buffer_size_set = false;
 };
+
+bool ParseUint64(const std::string& text, uint64_t& value)
+{
+    if (text.empty()) {
+        return false;
+    }
+    uint64_t result = 0;
+    for (char ch : text) {
+        if (ch < '0' || ch > '9') {
+            return false;
+        }
+        const uint64_t digit = static_cast<uint64_t>(ch - '0');
+        if (result > (std::numeric_limits<uint64_t>::max() - digit) / 10) {
+            return false;
+        }
+        result = result * 10 + digit;
+    }
+    value = result;
+    return true;
+}
 
 struct UploadOptions {
     std::string source_file;
@@ -78,6 +103,19 @@ int main(int argc, char* argv[])
             if (!TakeValue(argc, argv, i, arg, run_options.version)) {
                 return 2;
             }
+        } else if (arg == "--enable-buffer") {
+            run_options.enable_buffer = true;
+        } else if (arg == "--buffer-size") {
+            std::string buffer_size_text;
+            if (!TakeValue(argc, argv, i, arg, buffer_size_text)) {
+                return 2;
+            }
+            if (!ParseUint64(buffer_size_text, run_options.buffer_size) ||
+                run_options.buffer_size == 0) {
+                std::cerr << "invalid --buffer-size value: " << buffer_size_text << '\n';
+                return 2;
+            }
+            run_options.buffer_size_set = true;
         }
         // 上传/管理算法参数。
         else if (arg == "-f" || arg == "--file" || arg == "--source") {
@@ -103,11 +141,16 @@ int main(int argc, char* argv[])
     }
 
     if (mode == "run") {
+        if (run_options.buffer_size_set && !run_options.enable_buffer) {
+            std::cerr << "--buffer-size requires --enable-buffer\n";
+            return 2;
+        }
         if (run_options.input_file.empty() || run_options.output_dir.empty() ||
             run_options.algorithm_name.empty()) {
             std::cerr << "usage: " << argv[0]
                       << " run -i <input.json> -o <output_dir> -n <algorithm> [-v <version>]"
-                      << " [-w <workspace_root>]\n";
+                      << " [-w <workspace_root>] [--enable-buffer]"
+                      << " [--buffer-size <bytes>]\n";
             return 2;
         }
 
@@ -117,6 +160,8 @@ int main(int argc, char* argv[])
                                   run_options.output_dir,
                                   run_options.algorithm_name,
                                   run_options.version,
+                                  run_options.enable_buffer,
+                                  run_options.buffer_size,
                                   error)) {
             std::cerr << "run failed:\n" << error << '\n';
             return 1;
